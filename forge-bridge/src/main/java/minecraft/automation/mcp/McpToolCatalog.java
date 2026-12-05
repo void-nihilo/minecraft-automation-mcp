@@ -60,6 +60,10 @@ final class McpToolCatalog {
             case "array" -> array(schema, value, path);
             case "string" -> string(schema, value, path);
             case "integer", "number" -> number(schema, value, path, type.equals("integer"));
+            case "null" -> {
+                if (!value.isJsonNull()) throw invalid(path);
+                yield value;
+            }
             case "boolean" -> {
                 if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean()) throw invalid(path);
                 yield value;
