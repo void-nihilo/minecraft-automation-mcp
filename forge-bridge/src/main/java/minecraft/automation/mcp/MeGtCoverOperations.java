@@ -25,10 +25,10 @@ final class MeGtCoverOperations {
                               ResourceLocation item, String expectedMeToken) {
         ICoverable coverable = GTCapabilityHelper.getCoverable(level, position, side);
         if (coverable == null) {
-            throw new BridgeError(409, "cover_target_unavailable", "The block does not expose GT cover access on the requested side");
+            throw new BridgeError("cover_target_unavailable", "The block does not expose GT cover access on the requested side");
         }
         if (coverable.getCoverAtSide(side) != null) {
-            throw new BridgeError(409, "cover_side_occupied", "The requested side already has a cover");
+            throw new BridgeError("cover_side_occupied", "The requested side already has a cover");
         }
 
         var grid = endpoint.grid();
@@ -40,18 +40,18 @@ final class MeGtCoverOperations {
         CoverDefinition definition = coverDefinition(stack);
         if (!coverable.canPlaceCoverOnSide(definition, side)
                 || !definition.createCoverBehavior(coverable, side).canAttach()) {
-            throw new BridgeError(409, "cover_not_attachable", "GT does not allow this cover on the requested side");
+            throw new BridgeError("cover_not_attachable", "GT does not allow this cover on the requested side");
         }
 
         long before = MeOperations.count(storage, key);
         long after = MeOperations.withdraw(grid, storage, actor, key, 1, before, () -> {
             if (!coverable.placeCoverOnSide(side, stack, definition, owner)) {
-                throw new BridgeError(409, "cover_install_failed", "GT refused to install the cover");
+                throw new BridgeError("cover_install_failed", "GT refused to install the cover");
             }
             CoverBehavior installed = coverable.getCoverAtSide(side);
             if (installed == null || installed.coverDefinition != definition
                     || installed.attachedSide != side) {
-                throw new BridgeError(409, "cover_verification_failed", "GT did not retain the expected cover on the requested side");
+                throw new BridgeError("cover_verification_failed", "GT did not retain the expected cover on the requested side");
             }
         }, () -> {
             CoverBehavior current = coverable.getCoverAtSide(side);
@@ -83,6 +83,6 @@ final class MeGtCoverOperations {
                 return definitions.get(0);
             }
         }
-        throw new BridgeError(409, "invalid_cover_item", "The ME item must identify one GT cover");
+        throw new BridgeError("invalid_cover_item", "The ME item must identify one GT cover");
     }
 }

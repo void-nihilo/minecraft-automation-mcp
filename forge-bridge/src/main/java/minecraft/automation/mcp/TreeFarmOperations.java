@@ -424,7 +424,7 @@ final class TreeFarmOperations {
     }
 
     private static BridgeError blocked(String code, String message) {
-        return new BridgeError(409, code, message);
+        return new BridgeError(code, message);
     }
 
     private record Tree(String name, Block sapling, Block log, Block leaves) {}

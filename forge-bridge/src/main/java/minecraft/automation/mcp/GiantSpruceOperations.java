@@ -158,10 +158,10 @@ final class GiantSpruceOperations {
             return result;
         }
         if (!expectedPlan.equals(plan)) {
-            throw new BridgeError(409, "spruce_plan_changed", "Inspect the tree and ME inventory again");
+            throw new BridgeError("spruce_plan_changed", "Inspect the tree and ME inventory again");
         }
         if (!ready) {
-            throw new BridgeError(409, "spruce_me_unavailable", "The tree or ME must supply four saplings and ME must accept all logs");
+            throw new BridgeError("spruce_me_unavailable", "The tree or ME must supply four saplings and ME must accept all logs");
         }
 
         Map<AEItemKey, Integer> drops = leafDrops(level, leaves);
@@ -169,7 +169,7 @@ final class GiantSpruceOperations {
         int reusedSaplings = Math.min(base.size(), droppedSaplings);
         int saplingsToExtract = base.size() - reusedSaplings;
         if (saplingsToExtract > fromMe) {
-            throw new BridgeError(409, "spruce_saplings_short", "The canopy and ME did not supply four replacement saplings");
+            throw new BridgeError("spruce_saplings_short", "The canopy and ME did not supply four replacement saplings");
         }
         if (droppedSaplings > 0) {
             drops.put(saplings, droppedSaplings - reusedSaplings);
@@ -182,7 +182,7 @@ final class GiantSpruceOperations {
             int amount = drop.getValue();
             balances.putIfAbsent(key, MeOperations.count(storage, key));
             if (amount > 0 && MeOperations.mutateMe(grid, storage, actor, key, amount, true, Actionable.SIMULATE) != amount) {
-                throw new BridgeError(409, "spruce_me_unavailable", "ME cannot accept all drops for " + key.getId());
+                throw new BridgeError("spruce_me_unavailable", "ME cannot accept all drops for " + key.getId());
             }
         }
         Map<BlockPos, BlockState> changed = new LinkedHashMap<>();
@@ -191,7 +191,7 @@ final class GiantSpruceOperations {
             if (saplingsToExtract > 0 && (MeOperations.mutateMe(grid, storage, actor, saplings, saplingsToExtract, false,
                     Actionable.MODULATE) != saplingsToExtract || !MeOperations.matchesWithdrawal(saplingsBefore,
                     saplingsToExtract, MeOperations.count(storage, saplings)))) {
-                throw new BridgeError(409, "spruce_me_unavailable", "ME did not supply the planned spruce saplings");
+                throw new BridgeError("spruce_me_unavailable", "ME did not supply the planned spruce saplings");
             }
             for (var leaf : leaves.entrySet()) {
                 replace(level, leaf.getKey(), leaf.getValue(), Blocks.AIR.defaultBlockState(), changed);
@@ -210,7 +210,7 @@ final class GiantSpruceOperations {
                 long expected = before > Long.MAX_VALUE - amount ? Long.MAX_VALUE : before + amount;
                 if (MeOperations.mutateMe(grid, storage, actor, key, amount, true, Actionable.MODULATE) != amount
                         || MeOperations.count(storage, key) != expected) {
-                    throw new BridgeError(409, "spruce_me_unavailable", "ME did not retain all drops for " + key.getId());
+                    throw new BridgeError("spruce_me_unavailable", "ME did not retain all drops for " + key.getId());
                 }
             }
         } catch (RuntimeException failure) {
@@ -261,13 +261,13 @@ final class GiantSpruceOperations {
         for (BlockPos at : BlockPos.betweenClosed(root.offset(-RADIUS, 0, -RADIUS),
                 root.offset(RADIUS + 1, 24, RADIUS + 1))) {
             if (!level.isEmptyBlock(at)) {
-                throw new BridgeError(409, "spruce_plot_occupied", "The planting and growth area must be empty: " + at);
+                throw new BridgeError("spruce_plot_occupied", "The planting and growth area must be empty: " + at);
             }
         }
         for (BlockPos at : positions) {
             BlockPos soil = at.below();
             if (!level.isEmptyBlock(soil) || !level.getBlockState(soil.below()).isFaceSturdy(level, soil.below(), Direction.UP)) {
-                throw new BridgeError(409, "spruce_soil_site_invalid", "Each soil position needs empty space above a solid floor");
+                throw new BridgeError("spruce_soil_site_invalid", "Each soil position needs empty space above a solid floor");
             }
         }
 
@@ -281,14 +281,14 @@ final class GiantSpruceOperations {
         long saplingsBefore = MeOperations.count(storage, saplings);
         if (MeOperations.mutateMe(grid, storage, actor, dirt, count, false, Actionable.SIMULATE) != count
                 || MeOperations.mutateMe(grid, storage, actor, saplings, count, false, Actionable.SIMULATE) != count) {
-            throw new BridgeError(409, "spruce_materials_missing", "ME needs four dirt and four spruce saplings");
+            throw new BridgeError("spruce_materials_missing", "ME needs four dirt and four spruce saplings");
         }
 
         Map<BlockPos, BlockState> changed = new LinkedHashMap<>();
         try {
             if (MeOperations.mutateMe(grid, storage, actor, dirt, count, false, Actionable.MODULATE) != count
                     || MeOperations.mutateMe(grid, storage, actor, saplings, count, false, Actionable.MODULATE) != count) {
-                throw new BridgeError(409, "spruce_materials_changed", "ME did not supply the reserved dirt and saplings");
+                throw new BridgeError("spruce_materials_changed", "ME did not supply the reserved dirt and saplings");
             }
             for (BlockPos at : positions) {
                 BlockPos soil = at.below();
@@ -357,11 +357,11 @@ final class GiantSpruceOperations {
     private static void replace(ServerLevel level, BlockPos at, BlockState expected, BlockState replacement,
                                 Map<BlockPos, BlockState> changed) {
         if (!level.getBlockState(at).equals(expected)) {
-            throw new BridgeError(409, "spruce_changed", "A planned spruce block changed");
+            throw new BridgeError("spruce_changed", "A planned spruce block changed");
         }
         changed.put(at, expected);
         if (!level.setBlock(at, replacement, Block.UPDATE_ALL) || !level.getBlockState(at).equals(replacement)) {
-            throw new BridgeError(409, "spruce_changed", "The world rejected a harvest or planting change");
+            throw new BridgeError("spruce_changed", "The world rejected a harvest or planting change");
         }
     }
 
@@ -399,7 +399,7 @@ final class GiantSpruceOperations {
                 AEItemKey key = AEItemKey.of(drop);
                 if (key != null) {
                     if (!ItemStack.isSameItemSameTags(drop, key.toStack())) {
-                        throw new BridgeError(409, "unsupported_tree_drop", "ME cannot represent " + key.getId() + " exactly");
+                        throw new BridgeError("unsupported_tree_drop", "ME cannot represent " + key.getId() + " exactly");
                     }
                     drops.merge(key, drop.getCount(), Math::addExact);
                 }
@@ -413,12 +413,12 @@ final class GiantSpruceOperations {
         BlockPos high = root.offset(RADIUS + 1, HEIGHT, RADIUS + 1);
         if (!level.isInWorldBounds(low) || !level.isInWorldBounds(high)
                 || !level.getWorldBorder().isWithinBounds(low) || !level.getWorldBorder().isWithinBounds(high)) {
-            throw new BridgeError(409, "spruce_bounds", "The full spruce plot must be inside the world bounds");
+            throw new BridgeError("spruce_bounds", "The full spruce plot must be inside the world bounds");
         }
         for (int x = low.getX() >> 4; x <= high.getX() >> 4; x++) {
             for (int z = low.getZ() >> 4; z <= high.getZ() >> 4; z++) {
                 if (!level.hasChunk(x, z)) {
-                    throw new BridgeError(409, "chunk_not_loaded", "The full spruce plot must be loaded");
+                    throw new BridgeError("chunk_not_loaded", "The full spruce plot must be loaded");
                 }
             }
         }
@@ -429,7 +429,7 @@ final class GiantSpruceOperations {
         BlockPos low = root.offset(-RADIUS, -1, -RADIUS);
         BlockPos high = root.offset(RADIUS + 1, HEIGHT, RADIUS + 1);
         if (!hasBase(level, root) || base.stream().anyMatch(at -> !SAPLING.canSurvive(level, at))) {
-            throw new BridgeError(409, "not_giant_spruce", "The root needs a 2x2 vertical spruce trunk over suitable soil");
+            throw new BridgeError("not_giant_spruce", "The root needs a 2x2 vertical spruce trunk over suitable soil");
         }
         Map<BlockPos, BlockState> candidates = new LinkedHashMap<>();
         for (BlockPos at : BlockPos.betweenClosed(low, high)) {
@@ -447,7 +447,7 @@ final class GiantSpruceOperations {
             if (at.getY() == low.getY() || at.getY() == high.getY() || at.getX() == low.getX()
                     || at.getX() == high.getX() || at.getZ() == low.getZ() || at.getZ() == high.getZ()
                     || (at.getY() == root.getY() && !base.contains(at)) || found.size() > 192) {
-                throw new BridgeError(409, "spruce_not_isolated", "Connected spruce logs leave the supported tree plot");
+                throw new BridgeError("spruce_not_isolated", "Connected spruce logs leave the supported tree plot");
             }
             for (Direction direction : Direction.values()) {
                 BlockPos neighbor = at.relative(direction);
@@ -461,7 +461,7 @@ final class GiantSpruceOperations {
             }
         }
         if (!crown) {
-            throw new BridgeError(409, "not_giant_spruce", "The tall trunk needs a natural spruce canopy");
+            throw new BridgeError("not_giant_spruce", "The tall trunk needs a natural spruce canopy");
         }
         candidates.keySet().retainAll(found);
         return candidates;

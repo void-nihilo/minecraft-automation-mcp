@@ -147,13 +147,13 @@ final class MeCraftingOperations {
             ICraftingProvider provider = craftingProvider(container, grid);
             if (provider != null) {
                 if (selected != null) {
-                    throw new BridgeError(409, "ambiguous_provider", "Several pattern containers are available here; specify the provider side");
+                    throw new BridgeError("ambiguous_provider", "Several pattern containers are available here; specify the provider side");
                 }
                 selected = new PatternTarget(container.getTerminalPatternInventory(), provider);
             }
         }
         if (selected == null) {
-            throw new BridgeError(409, "provider_unavailable", "Use an active AE2 pattern container on this ME network");
+            throw new BridgeError("provider_unavailable", "Use an active AE2 pattern container on this ME network");
         }
         return selected;
     }
@@ -194,7 +194,7 @@ final class MeCraftingOperations {
         var storage = grid.getStorageService().getInventory();
         var details = PatternDetailsHelper.decodePattern(encoded, level);
         if (details == null) {
-            throw new BridgeError(409, "invalid_pattern", "AE2 could not decode the encoded pattern");
+            throw new BridgeError("invalid_pattern", "AE2 could not decode the encoded pattern");
         }
         ItemStack old = patterns.getStackInSlot(slot);
         boolean alreadyInstalled = ItemStack.matches(old, encoded);
@@ -202,21 +202,21 @@ final class MeCraftingOperations {
         long blanksBefore = MeOperations.count(storage, blank);
         if (alreadyInstalled) {
             if (!provider.registered(details)) {
-                throw new BridgeError(409, "pattern_unregistered", "The installed stack is not registered by this provider");
+                throw new BridgeError("pattern_unregistered", "The installed stack is not registered by this provider");
             }
         } else {
             if (!old.isEmpty() || !patterns.insertItem(slot, encoded.copy(), true).isEmpty()) {
-                throw new BridgeError(409, "provider_slot_unavailable", "Choose an empty pattern provider slot");
+                throw new BridgeError("provider_slot_unavailable", "Choose an empty pattern provider slot");
             }
             var actor = MeOperations.playerAction(level);
             if (MeOperations.mutateMe(grid, storage, actor, blank, 1, false, Actionable.SIMULATE) != 1) {
-                throw new BridgeError(409, "no_blank_pattern", "ME needs one blank pattern");
+                throw new BridgeError("no_blank_pattern", "ME needs one blank pattern");
             }
             MeOperations.withdraw(grid, storage, actor, blank, 1, blanksBefore, () -> {
                 if (!patterns.insertItem(slot, encoded.copy(), false).isEmpty()
                         || !ItemStack.matches(patterns.getStackInSlot(slot), encoded)
                         || !provider.registered(details)) {
-                    throw new BridgeError(409, "pattern_install_refused", "AE2 did not register the pattern");
+                    throw new BridgeError("pattern_install_refused", "AE2 did not register the pattern");
                 }
             }, () -> {
                 ItemStack current = patterns.getStackInSlot(slot);
@@ -260,7 +260,7 @@ final class MeCraftingOperations {
         var existing = orders.get(id);
         if (existing != null) {
             if (!existing.request.equals(request)) {
-                throw new BridgeError(409, "order_id_in_use", "Order ID already belongs to a different request");
+                throw new BridgeError("order_id_in_use", "Order ID already belongs to a different request");
             }
             return existing.status();
         }
@@ -270,7 +270,7 @@ final class MeCraftingOperations {
         var keys = service.getCraftables(key -> key instanceof AEItemKey && key.getId().equals(item)
                 && (variant == null || variant.equals(variantId(key))));
         if (keys.size() != 1) {
-            throw new BridgeError(409, keys.isEmpty() ? "not_craftable" : "ambiguous_output",
+            throw new BridgeError(keys.isEmpty() ? "not_craftable" : "ambiguous_output",
                     keys.isEmpty() ? "AE2 has no active pattern for this item" : "Select a craftable variant");
         }
         var output = (AEItemKey) keys.iterator().next();
@@ -286,7 +286,7 @@ final class MeCraftingOperations {
     JsonObject status(UUID id, boolean cancel) {
         Order order = orders.get(id);
         if (order == null) {
-            throw new BridgeError(404, "unknown_order", "No such order in the current world session");
+            throw new BridgeError("unknown_order", "No such order in the current world session");
         }
         if (cancel) {
             var calculation = calculations.remove(id);
@@ -330,7 +330,7 @@ final class MeCraftingOperations {
     private static ItemStack plainItem(ResourceLocation id) {
         var item = ForgeRegistries.ITEMS.getValue(id);
         if (item == null || item == Items.AIR) {
-            throw new BridgeError(400, "unknown_item", "Unknown recipe ingredient: " + id);
+            throw new BridgeError("unknown_item", "Unknown recipe ingredient: " + id);
         }
         return item.getDefaultInstance();
     }

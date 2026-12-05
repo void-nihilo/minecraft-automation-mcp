@@ -27,7 +27,7 @@ final class MeSpruceFarmOperations {
             return status();
         }
         if (plot != null) {
-            throw new BridgeError(409, "spruce_farm_exists", "Stop the current ME spruce farm before starting another");
+            throw new BridgeError("spruce_farm_exists", "Stop the current ME spruce farm before starting another");
         }
         endpoint.grid();
         if (level.isEmptyBlock(root)) {

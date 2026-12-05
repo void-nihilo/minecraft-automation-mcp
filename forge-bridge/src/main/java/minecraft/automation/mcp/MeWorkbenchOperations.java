@@ -9,15 +9,12 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import minecraft.automation.mcp.MinecraftAutomationBridge.BridgeError;
-import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.TransientCraftingContainer;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.crafting.ShapedRecipe;
@@ -129,14 +126,14 @@ final class MeWorkbenchOperations {
 
     private static AEItemKey[] resolveGrid(KeyCounter stacks, JsonArray gridRequest) {
         if (gridRequest.size() != GRID_SIZE) {
-            throw new BridgeError(400, "invalid_crafting_grid", "Supply nine row-major grid slots");
+            throw new BridgeError("invalid_crafting_grid", "Supply nine row-major grid slots");
         }
         AEItemKey[] selected = new AEItemKey[GRID_SIZE];
         for (int slot = 0; slot < GRID_SIZE; slot++) {
             JsonElement requested = gridRequest.get(slot);
             if (!requested.isJsonNull()) {
                 if (!requested.isJsonObject()) {
-                    throw new BridgeError(400, "invalid_crafting_grid", "A slot must be an item object or null");
+                    throw new BridgeError("invalid_crafting_grid", "A slot must be an item object or null");
                 }
                 JsonObject entry = requested.getAsJsonObject();
                 ResourceLocation id = MinecraftAutomationBridge.resourceId(entry, "item");
@@ -169,7 +166,7 @@ final class MeWorkbenchOperations {
             if (initial.get(input.getKey()) < input.getValue()
                     || MeOperations.mutateMe(grid, storage, actor, input.getKey(),
                     input.getValue(), false, Actionable.SIMULATE) != input.getValue()) {
-                throw new BridgeError(409, "insufficient_items", "ME cannot provide " + input.getKey().getId());
+                throw new BridgeError("insufficient_items", "ME cannot provide " + input.getKey().getId());
             }
         }
 
@@ -179,18 +176,18 @@ final class MeWorkbenchOperations {
         ForgeHooks.setCraftingPlayer(null);
         try {
             if (!recipe.matches(craftingGrid, level)) {
-                throw new BridgeError(409, "recipe_mismatch", "The selected items do not match the current game recipe");
+                throw new BridgeError("recipe_mismatch", "The selected items do not match the current game recipe");
             }
             output = recipe.assemble(craftingGrid, level.registryAccess()).copy();
             if (output.isEmpty()) {
-                throw new BridgeError(409, "empty_crafting_result", "The game recipe returned no crafting result");
+                throw new BridgeError("empty_crafting_result", "The game recipe returned no crafting result");
             }
             remainders = recipe.getRemainingItems(craftingGrid).stream().map(ItemStack::copy).toList();
         } finally {
             ForgeHooks.setCraftingPlayer(previousPlayer);
         }
         if (remainders.size() != GRID_SIZE) {
-            throw new BridgeError(409, "unsupported_remainders", "The recipe returned an invalid remaining-items list");
+            throw new BridgeError("unsupported_remainders", "The recipe returned an invalid remaining-items list");
         }
 
         Map<AEItemKey, Integer> produced = new LinkedHashMap<>();
@@ -208,7 +205,7 @@ final class MeWorkbenchOperations {
                 long extracted = MeOperations.mutateMe(grid, storage, actor, key, amount, false, Actionable.MODULATE);
                 long after = MeOperations.count(storage, key);
                 if (extracted != amount || !MeOperations.matchesWithdrawal(balances.get(key), amount, after)) {
-                    throw new BridgeError(409, "craft_input_refused", "ME did not provide the planned input " + key.getId());
+                    throw new BridgeError("craft_input_refused", "ME did not provide the planned input " + key.getId());
                 }
                 expectedBalances.put(key, after);
             }
@@ -220,13 +217,13 @@ final class MeWorkbenchOperations {
                 if (MeOperations.mutateMe(grid, storage, actor, key, amount, true, Actionable.SIMULATE) != amount
                         || MeOperations.mutateMe(grid, storage, actor, key, amount, true, Actionable.MODULATE) != amount
                         || MeOperations.count(storage, key) != expected) {
-                    throw new BridgeError(409, "craft_output_refused", "ME cannot retain the result or remainder " + key.getId());
+                    throw new BridgeError("craft_output_refused", "ME cannot retain the result or remainder " + key.getId());
                 }
                 expectedBalances.put(key, expected);
             }
             for (var entry : expectedBalances.entrySet()) {
                 if (MeOperations.count(storage, entry.getKey()) != entry.getValue()) {
-                    throw new BridgeError(409, "craft_balance_mismatch", "ME did not retain the planned item balance");
+                    throw new BridgeError("craft_balance_mismatch", "ME did not retain the planned item balance");
                 }
             }
         } catch (RuntimeException failure) {
@@ -283,11 +280,11 @@ final class MeWorkbenchOperations {
         ForgeHooks.setCraftingPlayer(null);
         try {
             if (!recipe.matches(grid, level)) {
-                throw new BridgeError(409, "recipe_mismatch", "The selected items do not match the current game recipe");
+                throw new BridgeError("recipe_mismatch", "The selected items do not match the current game recipe");
             }
             ItemStack output = recipe.assemble(grid, level.registryAccess());
             if (output.isEmpty() || recipe.isSpecial()) {
-                throw new BridgeError(409, "unsupported_pattern_recipe", "AE2 requires a recipe with a fixed crafting result");
+                throw new BridgeError("unsupported_pattern_recipe", "AE2 requires a recipe with a fixed crafting result");
             }
             return PatternDetailsHelper.encodeCraftingPattern(recipe, inputs, output, false, false);
         } finally {
@@ -301,7 +298,7 @@ final class MeWorkbenchOperations {
         }
         AEItemKey key = AEItemKey.of(stack);
         if (key == null || !ItemStack.isSameItemSameTags(stack, key.toStack())) {
-            throw new BridgeError(409, "unsupported_crafting_output", "ME cannot preserve the result stack exactly");
+            throw new BridgeError("unsupported_crafting_output", "ME cannot preserve the result stack exactly");
         }
         produced.merge(key, stack.getCount(), Integer::sum);
     }
@@ -309,7 +306,7 @@ final class MeWorkbenchOperations {
     private static CraftingRecipe recipe(ServerLevel level, ResourceLocation id) {
         return level.getRecipeManager().byKey(id)
                 .filter(CraftingRecipe.class::isInstance).map(CraftingRecipe.class::cast)
-                .orElseThrow(() -> new BridgeError(404, "crafting_recipe_not_found", "No registered workbench recipe: " + id));
+                .orElseThrow(() -> new BridgeError("crafting_recipe_not_found", "No registered workbench recipe: " + id));
     }
 
     private static JsonObject itemInfo(ItemStack stack) {
@@ -321,54 +318,6 @@ final class MeWorkbenchOperations {
             json.addProperty("maxDamage", stack.getMaxDamage());
         }
         return json;
-    }
-
-    static JsonObject prepareTestStock(ServerLevel level, BlockPos drive, boolean needsFlint) {
-        Map<AEKey, Integer> required = new LinkedHashMap<>();
-        if (needsFlint) {
-            required.put(AEItemKey.of(Items.FLINT), 3);
-        } else {
-            requireTestItem(required, "gtceu:bronze_plate", 6);
-            required.put(AEItemKey.of(Items.BRICKS), 1);
-            requireTestItem(required, "gtceu:iron_hammer", 1);
-            requireTestItem(required, "gtceu:iron_wrench", 1);
-        }
-        var grid = new MeOperations.Endpoint(level, drive, null).grid();
-        var actor = MeOperations.playerAction(level);
-        var storage = grid.getStorageService().getInventory();
-        Map<AEKey, Long> balances = new LinkedHashMap<>();
-        JsonObject seeded = new JsonObject();
-        try {
-            for (var entry : required.entrySet()) {
-                AEKey key = entry.getKey();
-                long before = MeOperations.count(storage, key);
-                balances.put(key, before);
-                long shortage = entry.getValue() - before;
-                if (shortage <= 0) {
-                    continue;
-                }
-                if (MeOperations.mutateMe(grid, storage, actor, key, shortage, true, Actionable.SIMULATE) != shortage
-                        || MeOperations.mutateMe(grid, storage, actor, key, shortage, true, Actionable.MODULATE) != shortage
-                        || MeOperations.count(storage, key) != entry.getValue()) {
-                    throw new BridgeError(409, "fixture_refused", "ME did not retain the test input " + key.getId());
-                }
-                seeded.addProperty(key.getId().toString(), shortage);
-            }
-        } catch (RuntimeException failure) {
-            balances.forEach((key, before) -> MeOperations.restoreMe(storage, actor, key, before));
-            throw failure;
-        }
-        JsonObject result = new JsonObject();
-        result.add("seeded", seeded);
-        return result;
-    }
-
-    private static void requireTestItem(Map<AEKey, Integer> required, String name, int amount) {
-        Item item = ForgeRegistries.ITEMS.getValue(ResourceLocation.tryParse(name));
-        if (item == null || item == Items.AIR) {
-            throw new BridgeError(409, "fixture_unavailable", "The test item is unavailable: " + name);
-        }
-        required.put(AEItemKey.of(item.getDefaultInstance()), amount);
     }
 
     private static final class WorkbenchMenu extends AbstractContainerMenu {

@@ -43,7 +43,7 @@ final class GtMultiblockOperations {
         if (block instanceof IMachineBlock machine && machine.getDefinition() instanceof MultiblockMachineDefinition definition) {
             return definition;
         }
-        throw new BridgeError(404, "unknown_multiblock", "No registered GT multiblock for " + id);
+        throw new BridgeError("unknown_multiblock", "No registered GT multiblock for " + id);
     }
 
     static JsonObject layout(ServerLevel level, BlockPos position, int previewIndex,
@@ -51,7 +51,7 @@ final class GtMultiblockOperations {
         BlockState state = level.getBlockState(position);
         if (!(state.getBlock() instanceof IMachineBlock machine)
                 || !(machine.getDefinition() instanceof MultiblockMachineDefinition definition)) {
-            throw new BridgeError(409, "not_multiblock_controller", "The position must contain a GT multiblock controller");
+            throw new BridgeError("not_multiblock_controller", "The position must contain a GT multiblock controller");
         }
         JsonObject result = layout(definition, previewIndex, parts);
         var facing = machine.getRotationState().property;
@@ -122,7 +122,7 @@ final class GtMultiblockOperations {
             if (!level.isInWorldBounds(at) || !level.hasChunkAt(at)
                     || !level.getBlockState(at).is(Blocks.AIR) || !level.getEntitiesOfClass(LivingEntity.class,
                     new AABB(at), LivingEntity::isAlive).isEmpty()) {
-                throw new BridgeError(409, "build_site_unavailable", "The GT multiblock site must be empty and fully loaded: " + at);
+                throw new BridgeError("build_site_unavailable", "The GT multiblock site must be empty and fully loaded: " + at);
             }
         }
         var grid = endpoint.grid();
@@ -135,7 +135,7 @@ final class GtMultiblockOperations {
             int amount = entry.getValue();
             balances.put(key, MeOperations.count(storage, key));
             if (MeOperations.mutateMe(grid, storage, actor, key, amount, false, Actionable.SIMULATE) != amount) {
-                throw new BridgeError(409, "missing_material", "ME cannot supply the full quantity of " + key.getId());
+                throw new BridgeError("missing_material", "ME cannot supply the full quantity of " + key.getId());
             }
         }
 
@@ -146,7 +146,7 @@ final class GtMultiblockOperations {
                 int amount = entry.getValue();
                 if (MeOperations.mutateMe(grid, storage, actor, key, amount, false, Actionable.MODULATE) != amount
                         || MeOperations.count(storage, key) != balances.get(key) - amount) {
-                    throw new BridgeError(409, "material_withdrawal_failed", "ME did not supply " + key.getId());
+                    throw new BridgeError("material_withdrawal_failed", "ME did not supply " + key.getId());
                 }
             }
             for (Placement placement : shape) {
@@ -156,12 +156,12 @@ final class GtMultiblockOperations {
                 BlockPos at = controllerPosition.offset(placement.offset);
                 placed.add(at);
                 if (!level.setBlock(at, placement.state, Block.UPDATE_ALL) || !level.getBlockState(at).equals(placement.state)) {
-                    throw new BridgeError(409, "placement_failed", "GT multiblock block did not retain its state: " + at);
+                    throw new BridgeError("placement_failed", "GT multiblock block did not retain its state: " + at);
                 }
             }
             if (!(MetaMachine.getMachine(level, controllerPosition) instanceof MultiblockControllerMachine controller)
                     || !controller.checkPatternWithLock()) {
-                throw new BridgeError(409, "pattern_mismatch", "GT rejected the placed multiblock pattern");
+                throw new BridgeError("pattern_mismatch", "GT rejected the placed multiblock pattern");
             }
             JsonObject result = materials(materials, definition.getId());
             result.addProperty("previewIndex", previewIndex);
@@ -194,10 +194,10 @@ final class GtMultiblockOperations {
     private static List<Placement> previewPlacements(MultiblockMachineDefinition definition,
                                                       List<MultiblockShapeInfo> previews, int previewIndex) {
         if (previews.isEmpty()) {
-            throw new BridgeError(409, "pattern_unavailable", "The GT multiblock has no registered preview");
+            throw new BridgeError("pattern_unavailable", "The GT multiblock has no registered preview");
         }
         if (previewIndex < 0 || previewIndex >= previews.size()) {
-            throw new BridgeError(400, "invalid_preview_index", "Choose a preview index from 0 to " + (previews.size() - 1));
+            throw new BridgeError("invalid_preview_index", "Choose a preview index from 0 to " + (previews.size() - 1));
         }
         BlockInfo[][][] blocks = previews.get(previewIndex).getBlocks();
         Block controller = definition.getBlock();
@@ -212,7 +212,7 @@ final class GtMultiblockOperations {
                     BlockPos offset = new BlockPos(x, y, z);
                     if (state.is(controller)) {
                         if (anchor != null) {
-                            throw new BridgeError(409, "ambiguous_preview_controller", "The GT preview contains multiple controller blocks");
+                            throw new BridgeError("ambiguous_preview_controller", "The GT preview contains multiple controller blocks");
                         }
                         anchor = offset;
                         controllerState = state;
@@ -223,7 +223,7 @@ final class GtMultiblockOperations {
             }
         }
         if (anchor == null) {
-            throw new BridgeError(409, "pattern_unavailable", "The GT multiblock preview has no controller");
+            throw new BridgeError("pattern_unavailable", "The GT multiblock preview has no controller");
         }
         List<Placement> result = new ArrayList<>(cells.size() + 1);
         for (Placement cell : cells) {
@@ -246,15 +246,15 @@ final class GtMultiblockOperations {
                 continue;
             }
             if (original.offset.equals(BlockPos.ZERO) || original.state.isAir()) {
-                throw new BridgeError(400, "invalid_part_offset", "Choose a non-air preview position other than the controller");
+                throw new BridgeError("invalid_part_offset", "Choose a non-air preview position other than the controller");
             }
             if (!ForgeRegistries.BLOCKS.containsKey(id)) {
-                throw new BridgeError(400, "unknown_part", "No registered block for " + id);
+                throw new BridgeError("unknown_part", "No registered block for " + id);
             }
             Block replacement = ForgeRegistries.BLOCKS.getValue(id);
             BlockState target = replacement.defaultBlockState();
             if (target.isAir()) {
-                throw new BridgeError(400, "invalid_part", "A replacement must be a non-air block");
+                throw new BridgeError("invalid_part", "A replacement must be a non-air block");
             }
             if (replacement instanceof IMachineBlock machine) {
                 var facing = machine.getRotationState().property;
@@ -265,7 +265,7 @@ final class GtMultiblockOperations {
             result.add(new Placement(original.offset, target));
         }
         if (!pending.isEmpty()) {
-            throw new BridgeError(400, "invalid_part_offset", "A part offset is outside the preview");
+            throw new BridgeError("invalid_part_offset", "A part offset is outside the preview");
         }
         return result;
     }
@@ -276,7 +276,7 @@ final class GtMultiblockOperations {
             if (!cell.state.isAir()) {
                 var item = cell.state.getBlock().asItem();
                 if (item == Items.AIR) {
-                    throw new BridgeError(409, "unavailable_build_material",
+                    throw new BridgeError("unavailable_build_material",
                             "No inventory item for " + ForgeRegistries.BLOCKS.getKey(cell.state.getBlock()));
                 }
                 counts.merge(AEItemKey.of(item), 1, Integer::sum);

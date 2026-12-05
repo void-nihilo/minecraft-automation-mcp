@@ -27,14 +27,14 @@ final class RubberTreeOperations {
         if (!level.isInWorldBounds(root) || !level.hasChunkAt(root)
                 || !level.getGameRules().getBoolean(GameRules.RULE_DOBLOCKDROPS)
                 || !level.getBlockState(root.below()).is(net.minecraft.tags.BlockTags.DIRT)) {
-            throw new BridgeError(409, "rubber_plot_unavailable", "Provide a loaded rubber tree growing on dirt with block drops enabled");
+            throw new BridgeError("rubber_plot_unavailable", "Provide a loaded rubber tree growing on dirt with block drops enabled");
         }
         Map<BlockPos, BlockState> logs = new LinkedHashMap<>();
         Map<AEItemKey, Integer> drops = new LinkedHashMap<>();
         BlockPos at = root;
         while (naturalRubberLog(level.getBlockState(at))) {
             if (logs.size() == MAX_HEIGHT) {
-                throw new BridgeError(409, "rubber_trunk_too_tall", "The natural rubber trunk is taller than allowed");
+                throw new BridgeError("rubber_trunk_too_tall", "The natural rubber trunk is taller than allowed");
             }
             BlockState state = level.getBlockState(at);
             logs.put(at, state);
@@ -47,7 +47,7 @@ final class RubberTreeOperations {
             at = at.above();
         }
         if (logs.size() < 2 || drops.isEmpty()) {
-            throw new BridgeError(409, "rubber_tree_missing", "The position must be the base of a natural rubber tree");
+            throw new BridgeError("rubber_tree_missing", "The position must be the base of a natural rubber tree");
         }
 
         var grid = endpoint.grid();
@@ -58,14 +58,14 @@ final class RubberTreeOperations {
             balances.put(drop.getKey(), MeOperations.count(storage, drop.getKey()));
             if (MeOperations.mutateMe(grid, storage, actor, drop.getKey(), drop.getValue(), true, Actionable.SIMULATE)
                     != drop.getValue()) {
-                throw new BridgeError(409, "rubber_me_full", "ME cannot accept all rubber tree drops");
+                throw new BridgeError("rubber_me_full", "ME cannot accept all rubber tree drops");
             }
         }
 
         try {
             for (BlockPos pos : logs.keySet()) {
                 if (!level.setBlock(pos, Blocks.AIR.defaultBlockState(), CHANGE_FLAGS)) {
-                    throw new BridgeError(409, "rubber_trunk_changed", "Could not harvest the natural rubber trunk");
+                    throw new BridgeError("rubber_trunk_changed", "Could not harvest the natural rubber trunk");
                 }
             }
             for (var drop : drops.entrySet()) {
@@ -75,7 +75,7 @@ final class RubberTreeOperations {
                 long expected = before > Long.MAX_VALUE - amount ? Long.MAX_VALUE : before + amount;
                 if (MeOperations.mutateMe(grid, storage, actor, key, amount, true, Actionable.MODULATE) != amount
                         || MeOperations.count(storage, key) != expected) {
-                    throw new BridgeError(409, "rubber_me_full", "ME did not retain all rubber tree drops");
+                    throw new BridgeError("rubber_me_full", "ME did not retain all rubber tree drops");
                 }
             }
         } catch (RuntimeException failure) {

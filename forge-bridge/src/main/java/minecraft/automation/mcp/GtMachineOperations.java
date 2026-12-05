@@ -44,7 +44,7 @@ final class GtMachineOperations {
     static JsonObject inspect(ServerLevel level, BlockPos position) {
         MetaMachine machine = MetaMachine.getMachine(level, position);
         if (machine == null) {
-            throw new BridgeError(409, "not_gt_machine", "The position must contain a GT machine");
+            throw new BridgeError("not_gt_machine", "The position must contain a GT machine");
         }
         return inspect(level, position, machine, true);
     }
@@ -148,7 +148,7 @@ final class GtMachineOperations {
     static JsonObject configure(ServerLevel level, BlockPos position, Boolean enabled, Integer circuit) {
         MetaMachine machine = MetaMachine.getMachine(level, position);
         if (enabled == null && circuit == null) {
-            throw new BridgeError(400, "empty_settings", "Specify workingEnabled or circuit");
+            throw new BridgeError("empty_settings", "Specify workingEnabled or circuit");
         }
         RecipeLogic logic = null;
         if (enabled != null) {
@@ -161,14 +161,14 @@ final class GtMachineOperations {
         if (circuit != null) {
             NotifiableItemStackHandler inventory = circuits(machine);
             if (inventory == null || inventory.getSlots() == 0 || circuit < -1 || circuit > IntCircuitBehaviour.CIRCUIT_MAX) {
-                throw new BridgeError(409, "unsupported_circuit", "This machine or circuit setting is unavailable");
+                throw new BridgeError("unsupported_circuit", "This machine or circuit setting is unavailable");
             }
             if (ConfigHolder.INSTANCE.machines.ghostCircuit) {
                 inventory.setStackInSlot(0, circuit < 0 ? ItemStack.EMPTY : IntCircuitBehaviour.stack(circuit));
             } else {
                 ItemStack realCircuit = inventory.getStackInSlot(0).copy();
                 if (circuit < 0 || !IntCircuitBehaviour.isIntegratedCircuit(realCircuit)) {
-                    throw new BridgeError(409, "physical_circuit_required", "Place a physical integrated circuit first");
+                    throw new BridgeError("physical_circuit_required", "Place a physical integrated circuit first");
                 }
                 IntCircuitBehaviour.setCircuitConfiguration(realCircuit, circuit);
                 inventory.setStackInSlot(0, realCircuit);
@@ -196,16 +196,16 @@ final class GtMachineOperations {
     private static NotifiableItemStackHandler maintenanceInventory(MaintenanceHatchPartMachine hatch) {
         return hatch.getTraits().stream().filter(NotifiableItemStackHandler.class::isInstance)
                 .map(NotifiableItemStackHandler.class::cast).findFirst().orElseThrow(
-                        () -> new BridgeError(409, "maintenance_unavailable", "The maintenance hatch has no item slot"));
+                        () -> new BridgeError("maintenance_unavailable", "The maintenance hatch has no item slot"));
     }
 
     private static ProcessBuffers requireBuffers(MetaMachine machine) {
         if (machine instanceof MultiblockControllerMachine controller && !controller.isFormed()) {
-            throw new BridgeError(409, "multiblock_unformed", "The GT multiblock is not formed");
+            throw new BridgeError("multiblock_unformed", "The GT multiblock is not formed");
         }
         ProcessBuffers buffers = buffersFor(machine);
         if (buffers == null) {
-            throw new BridgeError(409, "not_supported_machine", "The machine does not expose supported process buffers");
+            throw new BridgeError("not_supported_machine", "The machine does not expose supported process buffers");
         }
         return buffers;
     }
@@ -276,7 +276,7 @@ final class GtMachineOperations {
 
     static JsonObject serviceMaintenance(ServerLevel level, BlockPos position, MeOperations.Endpoint endpoint, String expectedToken) {
         if (!(MetaMachine.getMachine(level, position) instanceof MaintenanceHatchPartMachine hatch)) {
-            throw new BridgeError(409, "not_maintenance_hatch", "The position must contain a GT maintenance hatch");
+            throw new BridgeError("not_maintenance_hatch", "The position must contain a GT maintenance hatch");
         }
         if (!hatch.hasMaintenanceProblems()) {
             JsonObject result = inspect(level, position);
@@ -289,19 +289,19 @@ final class GtMachineOperations {
         var tape = MeOperations.resolveMeStack(storage, AEItemKey.class, ResourceLocation.tryParse("gtceu:duct_tape"), expectedToken);
         long stock = MeOperations.count(storage, tape);
         if (MeOperations.mutateMe(grid, storage, actor, tape, 1, false, Actionable.SIMULATE) != 1) {
-            throw new BridgeError(409, "missing_duct_tape", "ME could not supply one duct tape");
+            throw new BridgeError("missing_duct_tape", "ME could not supply one duct tape");
         }
         byte before = hatch.getMaintenanceProblems();
         boolean taped = hatch.isTaped();
         try {
             if (MeOperations.mutateMe(grid, storage, actor, tape, 1, false, Actionable.MODULATE) != 1
                     || MeOperations.count(storage, tape) != stock - 1) {
-                throw new BridgeError(409, "missing_duct_tape", "ME did not supply one duct tape");
+                throw new BridgeError("missing_duct_tape", "ME did not supply one duct tape");
             }
             hatch.fixAllMaintenanceProblems();
             hatch.setTaped(true);
             if (hatch.hasMaintenanceProblems()) {
-                throw new BridgeError(409, "maintenance_failed", "GT did not clear the maintenance problems");
+                throw new BridgeError("maintenance_failed", "GT did not clear the maintenance problems");
             }
         } catch (RuntimeException failure) {
             try {

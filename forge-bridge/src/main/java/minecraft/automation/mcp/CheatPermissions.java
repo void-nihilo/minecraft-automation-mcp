@@ -47,8 +47,7 @@ record CheatPermissions(boolean allowTestFixtures, boolean allowTestBlockWrites)
     static Permission requiredFor(String operation) {
         return switch (operation) {
             case "set_test_block" -> Permission.TEST_BLOCK_WRITES;
-            case "verify_tree_farm",
-                    "prepare_chest_test", "prepare_me_workbench_test" -> Permission.TEST_FIXTURES;
+            case "verify_tree_farm" -> Permission.TEST_FIXTURES;
             default -> null;
         };
     }

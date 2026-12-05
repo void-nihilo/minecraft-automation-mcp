@@ -31,20 +31,20 @@ final class MeBlockPlacementOperations {
         AEItemKey key = MeOperations.resolveMeStack(storage, AEItemKey.class, itemId, expectedMeToken);
         ItemStack stack = key.toStack();
         if (!stack.isEmpty() && stack.hasTag()) {
-            throw new BridgeError(409, "unsupported_item_data", "Block placement only accepts an untagged BlockItem");
+            throw new BridgeError("unsupported_item_data", "Block placement only accepts an untagged BlockItem");
         }
         if (!(stack.getItem() instanceof BlockItem blockItem)) {
-            throw new BridgeError(409, "not_block_item", "The ME item is not a placeable BlockItem");
+            throw new BridgeError("not_block_item", "The ME item is not a placeable BlockItem");
         }
 
         Block block = blockItem.getBlock();
         BlockState state = block.defaultBlockState();
         if (block == Blocks.AIR || state.isAir() || state.getBlock() != block
                 || !state.canSurvive(level, target)) {
-            throw new BridgeError(409, "unsupported_block_state", "The BlockItem default state is not valid at the target");
+            throw new BridgeError("unsupported_block_state", "The BlockItem default state is not valid at the target");
         }
         if (block instanceof IMachineBlock && !(stack.getItem() instanceof com.gregtechceu.gtceu.api.item.MetaMachineItem)) {
-            throw new BridgeError(409, "unsupported_machine_item", "GT machine blocks require their registered MetaMachineItem");
+            throw new BridgeError("unsupported_machine_item", "GT machine blocks require their registered MetaMachineItem");
         }
 
         long before = MeOperations.count(storage, key);
@@ -52,14 +52,14 @@ final class MeBlockPlacementOperations {
         try {
             if (MeOperations.mutateMe(grid, storage, actor, key, 1, false, Actionable.MODULATE) != 1
                     || !MeOperations.matchesWithdrawal(before, 1, MeOperations.count(storage, key))) {
-                throw new BridgeError(409, "me_withdrawal_failed", "ME did not withdraw exactly one BlockItem");
+                throw new BridgeError("me_withdrawal_failed", "ME did not withdraw exactly one BlockItem");
             }
             if (!level.setBlock(target, state, Block.UPDATE_ALL)
                     || !level.getBlockState(target).equals(state)) {
-                throw new BridgeError(409, "placement_failed", "The target did not retain the BlockItem default state");
+                throw new BridgeError("placement_failed", "The target did not retain the BlockItem default state");
             }
             if (block instanceof IMachineBlock && MetaMachine.getMachine(level, target) == null) {
-                throw new BridgeError(409, "machine_initialization_failed",
+                throw new BridgeError("machine_initialization_failed",
                         "The GT machine block entity did not initialize from its default state");
             }
         } catch (RuntimeException failure) {
@@ -92,15 +92,15 @@ final class MeBlockPlacementOperations {
     private static void requireTarget(ServerLevel level, BlockPos target) {
         if (!level.isInWorldBounds(target) || !level.hasChunkAt(target)
                 || !level.getBlockState(target).isAir()) {
-            throw new BridgeError(409, "placement_site_unavailable", "The target must be a loaded air block");
+            throw new BridgeError("placement_site_unavailable", "The target must be a loaded air block");
         }
         BlockPos floorPosition = target.below();
         if (!level.isInWorldBounds(floorPosition) || !level.hasChunkAt(floorPosition)
                 || !level.getBlockState(floorPosition).isFaceSturdy(level, floorPosition, Direction.UP)) {
-            throw new BridgeError(409, "unsupported_floor", "The target must sit above a sturdy, solid floor block");
+            throw new BridgeError("unsupported_floor", "The target must sit above a sturdy, solid floor block");
         }
         if (!level.getEntitiesOfClass(LivingEntity.class, new AABB(target), LivingEntity::isAlive).isEmpty()) {
-            throw new BridgeError(409, "placement_site_occupied", "A living entity occupies the target block");
+            throw new BridgeError("placement_site_occupied", "A living entity occupies the target block");
         }
     }
 }

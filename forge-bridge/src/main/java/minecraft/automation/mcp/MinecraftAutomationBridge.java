@@ -8,8 +8,6 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.mojang.logging.LogUtils;
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
 import minecraft.automation.mcp.CheatPermissions.Permission;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
@@ -20,6 +18,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Block;
@@ -27,6 +27,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
@@ -40,24 +41,17 @@ import net.minecraftforge.versions.forge.ForgeVersion;
 import org.slf4j.Logger;
 
 import java.io.IOException;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
-import java.security.MessageDigest;
-import java.security.SecureRandom;
 import java.util.ArrayList;
-import java.util.HexFormat;
+import java.util.Comparator;
 import java.util.List;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
@@ -66,14 +60,13 @@ import java.util.function.Supplier;
 public final class MinecraftAutomationBridge {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Gson GSON = new Gson();
-    private static final int MAX_REQUEST_BYTES = 256 * 1024;
     private static final int BATCH_RECEIPT_LIMIT = 128;
+    private static final int TEMPORARY_CHUNK_TICKS = 2400;
+    private static final TicketType<ChunkPos> TEMPORARY_CHUNK_TICKET =
+            TicketType.create("minecraft_automation_mcp", Comparator.comparingLong(ChunkPos::toLong), TEMPORARY_CHUNK_TICKS);
     private static final Path CONFIG_DIRECTORY = FMLPaths.CONFIGDIR.get();
     private static final Path PERMISSIONS_FILE = CONFIG_DIRECTORY.resolve(CheatPermissions.FILE_NAME);
-    private static final Path TOKEN_FILE = configFile("bridge.token");
-    private static final Path TARGET_FILE = configFile("test-target.json");
-    private static final Path CHEST_FIXTURE_FILE = configFile("chest-fixture.json");
-    private static final Path ME_WORKBENCH_FIXTURE_FILE = configFile("me-workbench-fixture.json");
+    private static final Path TARGET_FILE = CONFIG_DIRECTORY.resolve("minecraft-automation-mcp-test-target.json");
 
     private final MeCraftingOperations meCrafting = new MeCraftingOperations();
     private final TreeFarmOperations treeFarm = new TreeFarmOperations();
@@ -87,7 +80,34 @@ public final class MinecraftAutomationBridge {
         MinecraftForge.EVENT_BUS.addListener(this::onWorldStopping);
         MinecraftForge.EVENT_BUS.addListener(this::onServerTick);
         createCheatPermissionsFile();
-        startBridge();
+        daemon(() -> McpHttpEndpoint.start(CONFIG_DIRECTORY, this::callMcpTool, LOGGER),
+                "Minecraft Automation MCP HTTP startup").start();
+    }
+
+    private JsonObject callMcpTool(String name, JsonObject arguments) {
+        try {
+            if ("list_game_instances".equals(name)) {
+                arguments.addProperty("operation", "get_game_status");
+                JsonObject instance = invoke(arguments);
+                instance.addProperty("gameDirectory", CONFIG_DIRECTORY.toAbsolutePath().normalize().getParent().toString());
+                instance.addProperty("pid", ProcessHandle.current().pid());
+                JsonArray instances = new JsonArray();
+                instances.add(instance);
+                JsonObject listing = new JsonObject();
+                listing.add("instances", instances);
+                return McpHttpEndpoint.toolResult(listing, false);
+            }
+            JsonElement target = arguments.remove("instanceId");
+            if (target != null && !instanceId.equals(target.getAsString())) {
+                return McpHttpEndpoint.toolError("instance_changed", "The instance changed. Refresh get_game_status.");
+            }
+            arguments.addProperty("operation", name);
+            return McpHttpEndpoint.toolResult(invoke(arguments), false);
+        } catch (BridgeError exception) {
+            return McpHttpEndpoint.toolError(exception.code, exception.getMessage());
+        } catch (IllegalArgumentException exception) {
+            return McpHttpEndpoint.toolError("invalid_request", "Invalid game request");
+        }
     }
 
     private void onWorldStarted(ServerStartedEvent event) {
@@ -114,62 +134,10 @@ public final class MinecraftAutomationBridge {
         }
     }
 
-    private void startBridge() {
-        try {
-            String token = loadToken();
-            InetSocketAddress address = new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0);
-            HttpServer http = HttpServer.create(address, 8);
-            http.createContext("/bridge", exchange -> handle(exchange, token));
-            http.setExecutor(Executors.newFixedThreadPool(2, job -> daemon(job, "Minecraft Automation MCP HTTP worker")));
-
-            // The HTTP dispatcher inherits the starter thread's daemon flag.
-            daemon(() -> {
-                http.start();
-                int port = http.getAddress().getPort();
-                registerBridge(port);
-                LOGGER.info("Minecraft Automation MCP bridge listening on 127.0.0.1:{}", port);
-            }, "Minecraft Automation MCP HTTP startup").start();
-        } catch (IOException exception) {
-            LOGGER.error("Minecraft Automation MCP bridge could not start", exception);
-        }
-    }
-
-    private void registerBridge(int port) {
-        Path directory = Path.of(System.getProperty("user.home"), ".minecraft-automation-mcp", "instances");
-        Path registrationFile = directory.resolve(instanceId + ".json");
-        try {
-            Files.createDirectories(directory);
-            JsonObject registration = new JsonObject();
-            registration.addProperty("configDirectory", TOKEN_FILE.toAbsolutePath().normalize().getParent().toString());
-            registration.addProperty("port", port);
-            registration.addProperty("pid", ProcessHandle.current().pid());
-            Path temporary = Files.createTempFile(directory, "bridge-", ".tmp");
-            try {
-                Files.writeString(temporary, GSON.toJson(registration));
-                Files.move(temporary, registrationFile, StandardCopyOption.ATOMIC_MOVE);
-            } finally {
-                Files.deleteIfExists(temporary);
-            }
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                try {
-                    Files.deleteIfExists(registrationFile);
-                } catch (IOException exception) {
-                    LOGGER.warn("Minecraft Automation MCP bridge could not remove its local registration", exception);
-                }
-            }, "Minecraft Automation MCP bridge cleanup"));
-        } catch (IOException exception) {
-            LOGGER.error("Minecraft Automation MCP bridge could not publish its local registration", exception);
-        }
-    }
-
     private static Thread daemon(Runnable job, String name) {
         Thread thread = new Thread(job, name);
         thread.setDaemon(true);
         return thread;
-    }
-
-    private static Path configFile(String suffix) {
-        return CONFIG_DIRECTORY.resolve("minecraft-automation-mcp-" + suffix);
     }
 
     private static void createCheatPermissionsFile() {
@@ -182,62 +150,8 @@ public final class MinecraftAutomationBridge {
 
     private static void requireCheatPermission(Permission permission) {
         if (permission != null && !CheatPermissions.read(PERMISSIONS_FILE).allows(permission)) {
-            throw new BridgeError(403, "cheat_permission_denied",
+            throw new BridgeError("cheat_permission_denied",
                     "Set " + permission.key + "=true in " + CheatPermissions.FILE_NAME + ".");
-        }
-    }
-
-    private static String loadToken() throws IOException {
-        if (Files.notExists(TOKEN_FILE)) {
-            byte[] random = new byte[32];
-            new SecureRandom().nextBytes(random);
-            Files.writeString(TOKEN_FILE, HexFormat.of().formatHex(random) + System.lineSeparator(),
-                    StandardOpenOption.CREATE_NEW);
-        }
-        String token = Files.readString(TOKEN_FILE).strip();
-        if (!token.matches("[0-9a-f]{64}")) {
-            throw new IOException("Invalid token in " + TOKEN_FILE.getFileName());
-        }
-        return token;
-    }
-
-    private void handle(HttpExchange exchange, String token) throws IOException {
-        try (exchange) {
-            if (!"/bridge".equals(exchange.getRequestURI().getPath()) ||
-                    !"POST".equals(exchange.getRequestMethod())) {
-                respond(exchange, 404, error("not_found", "Unknown bridge endpoint"));
-                return;
-            }
-
-            String authorization = exchange.getRequestHeaders().getFirst("Authorization");
-            if (authorization == null || !MessageDigest.isEqual(
-                    authorization.getBytes(StandardCharsets.UTF_8),
-                    ("Bearer " + token).getBytes(StandardCharsets.UTF_8))) {
-                respond(exchange, 401, error("unauthorized", "Invalid bridge token"));
-                return;
-            }
-            if (!instanceId.equals(exchange.getRequestHeaders().getFirst("X-Minecraft-Automation-MCP-Instance"))) {
-                respond(exchange, 409, error("instance_changed", "The bridge instance changed. Discover running instances again."));
-                return;
-            }
-
-            byte[] requestBody = exchange.getRequestBody().readNBytes(MAX_REQUEST_BYTES + 1);
-            if (requestBody.length > MAX_REQUEST_BYTES) {
-                respond(exchange, 413, error("request_too_large", "Bridge request exceeds size limit"));
-                return;
-            }
-
-            try {
-                JsonObject request = GSON.fromJson(new String(requestBody, StandardCharsets.UTF_8), JsonObject.class);
-                respond(exchange, 200, invoke(request));
-            } catch (BridgeError exception) {
-                respond(exchange, exception.status, error(exception.code, exception.getMessage()));
-            } catch (JsonParseException | IllegalArgumentException exception) {
-                respond(exchange, 400, error("invalid_request", "Invalid bridge request"));
-            } catch (RuntimeException exception) {
-                LOGGER.error("Unexpected Minecraft Automation MCP bridge error", exception);
-                respond(exchange, 500, error("internal_error", "Unexpected bridge error"));
-            }
         }
     }
 
@@ -251,7 +165,7 @@ public final class MinecraftAutomationBridge {
             if ("get_game_status".equals(operation)) {
                 return gameStatus(null);
             }
-            throw new BridgeError(409, "no_world", "Enter a singleplayer world first");
+            throw new BridgeError("no_world", "Enter a singleplayer world first");
         }
 
         return switch (operation) {
@@ -294,14 +208,14 @@ public final class MinecraftAutomationBridge {
             }
             case "list_ftb_quest_chapters", "list_ftb_quests", "get_ftb_quest" -> {
                 if (!ModList.get().isLoaded("ftbquests")) {
-                    throw new BridgeError(409, "ftb_quests_unavailable", "FTB Quests is not loaded");
+                    throw new BridgeError("ftb_quests_unavailable", "FTB Quests is not loaded");
                 }
                 yield onServerThread(server, () -> FtbQuestOperations.run(server, operation, request));
             }
             case "submit_ftb_item_from_me" -> {
                 requireAe2();
                 if (!ModList.get().isLoaded("ftbquests")) {
-                    throw new BridgeError(409, "ftb_quests_unavailable", "FTB Quests is not loaded");
+                    throw new BridgeError("ftb_quests_unavailable", "FTB Quests is not loaded");
                 }
                 BlockLocation drive = location(objectField(request, "drive"));
                 String expectedWorld = stringField(request, "expectedWorldFolder");
@@ -312,7 +226,7 @@ public final class MinecraftAutomationBridge {
             }
             case "check_ftb_task", "claim_ftb_reward" -> {
                 if (!ModList.get().isLoaded("ftbquests")) {
-                    throw new BridgeError(409, "ftb_quests_unavailable", "FTB Quests is not loaded");
+                    throw new BridgeError("ftb_quests_unavailable", "FTB Quests is not loaded");
                 }
                 String expectedWorld = stringField(request, "expectedWorldFolder");
                 yield onServerThread(server, () -> {
@@ -348,7 +262,7 @@ public final class MinecraftAutomationBridge {
                 TestTarget target = readTestTarget(TARGET_FILE);
                 yield onCheatServerThread(server, permission, () -> {
                     if (!target.worldFolder.equals(worldFolder(server))) {
-                        throw new BridgeError(403, "test_target_denied", "This world is outside the configured test target");
+                        throw new BridgeError("test_target_denied", "This world is outside the configured test target");
                     }
                     return treeFarm.verify(loadedLevel(server, target.dimension, target.position), target.position);
                 });
@@ -356,6 +270,23 @@ public final class MinecraftAutomationBridge {
             case "get_block" -> {
                 BlockLocation site = location(request);
                 yield onServerThread(server, () -> blockInfo(site.level(server), site.position));
+            }
+            case "remove_block" -> {
+                BlockLocation site = location(request);
+                String expectedWorld = stringField(request, "expectedWorldFolder");
+                ResourceLocation expectedBlock = resourceId(request, "expectedBlock");
+                yield onServerThread(server, () -> {
+                    requireExpectedWorld(server, expectedWorld);
+                    return removeBlock(site.level(server), site.position, expectedBlock);
+                });
+            }
+            case "load_existing_chunks" -> {
+                ResourceLocation dimension = dimension(request);
+                String expectedWorld = stringField(request, "expectedWorldFolder");
+                yield onServerThread(server, () -> {
+                    requireExpectedWorld(server, expectedWorld);
+                    return loadExistingChunks(dimensionLevel(server, dimension), batchArray(request, "chunks", 4));
+                });
             }
             case "check_multiblock_blocks" -> onServerThread(server, () -> checkMultiblockBlocks(server, request));
             case "get_container" -> {
@@ -467,19 +398,6 @@ public final class MinecraftAutomationBridge {
                 }
                 yield onServerThread(server, () -> runBatchWrite(server, request,
                         () -> MeWorkbenchOperations.craftBatch(site.me(server), recipe, grid, repetitions)));
-            }
-            case "prepare_me_workbench_test" -> {
-                requireAe2();
-                TestTarget fixture = readTestTarget(ME_WORKBENCH_FIXTURE_FILE);
-                String kind = stringField(request, "stock");
-                if (!"flint".equals(kind) && !"gt_tools".equals(kind)) {
-                    throw new IllegalArgumentException("Invalid workbench test stock");
-                }
-                yield onCheatServerThread(server, permission, () -> {
-                    ServerLevel level = fixtureLevel(server, fixture, "the workbench test");
-                    return MeWorkbenchOperations.prepareTestStock(
-                            level, fixture.position, "flint".equals(kind));
-                });
             }
             case "get_me_item", "get_me_fluid" -> {
                 requireAe2();
@@ -613,7 +531,7 @@ public final class MinecraftAutomationBridge {
                 requireGt();
                 boolean byId = request.has("structure");
                 if (byId == request.has("controller")) {
-                    throw new BridgeError(400, "multiblock_target_required", "Supply either a structure ID or a controller location");
+                    throw new BridgeError("multiblock_target_required", "Supply either a structure ID or a controller location");
                 }
                 int previewIndex = request.has("previewIndex") ? coordinate(request, "previewIndex") : 0;
                 var parts = multiblockParts(request);
@@ -657,11 +575,6 @@ public final class MinecraftAutomationBridge {
                     return result;
                 });
             }
-            case "prepare_chest_test" -> {
-                StorageFixture fixture = readStorageFixture(CHEST_FIXTURE_FILE);
-                yield onCheatServerThread(server, permission, () -> ChestOperations.prepareTestChests(
-                        storageFixtureLevel(server, fixture, "the chest fixture"), fixture.source, fixture.target));
-            }
             case "set_test_block" -> {
                 BlockLocation site = location(request);
                 BlockState expected = testState(stringField(request, "expected"));
@@ -669,7 +582,7 @@ public final class MinecraftAutomationBridge {
                 TestTarget target = readTestTarget(TARGET_FILE);
                 yield onCheatServerThread(server, permission, () -> setTestBlock(server, target, site.dimension, site.position, expected, replacement));
             }
-            default -> throw new BridgeError(404, "unknown_operation", "Unknown bridge operation");
+            default -> throw new BridgeError("unknown_operation", "Unknown bridge operation");
         };
     }
 
@@ -760,7 +673,7 @@ public final class MinecraftAutomationBridge {
         BatchReceipt receipt = batchReceipts.get(id);
         if (receipt != null) {
             if (!receipt.request.equals(request)) {
-                throw new BridgeError(409, "batch_request_conflict", "The request ID already identifies another batch");
+                throw new BridgeError("batch_request_conflict", "The request ID already identifies another batch");
             }
             return receipt.result;
         }
@@ -861,7 +774,7 @@ public final class MinecraftAutomationBridge {
         ResourceLocation dimension = dimension(request);
         ServerLevel level = server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension));
         if (level == null) {
-            throw new BridgeError(404, "unknown_dimension", "Dimension is unavailable: " + dimension);
+            throw new BridgeError("unknown_dimension", "Dimension is unavailable: " + dimension);
         }
         Map<BlockPos, Block> expected = new LinkedHashMap<>();
         for (JsonElement entry : batchArray(request, "blocks", 1024)) {
@@ -869,10 +782,10 @@ public final class MinecraftAutomationBridge {
             BlockPos position = position(row);
             ResourceLocation id = resourceId(row, "block");
             if (!ForgeRegistries.BLOCKS.containsKey(id)) {
-                throw new BridgeError(400, "unknown_block", "Expected block ID is not registered: " + id);
+                throw new BridgeError("unknown_block", "Expected block ID is not registered: " + id);
             }
             if (expected.putIfAbsent(position, ForgeRegistries.BLOCKS.getValue(id)) != null) {
-                throw new BridgeError(400, "duplicate_position", "Provide each checked position only once");
+                throw new BridgeError("duplicate_position", "Provide each checked position only once");
             }
         }
         int matched = 0;
@@ -916,12 +829,12 @@ public final class MinecraftAutomationBridge {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
         server.execute(() -> {
             if (System.nanoTime() - deadline >= 0) {
-                result.completeExceptionally(new BridgeError(504, "world_timeout", "Game server did not respond in time"));
+                result.completeExceptionally(new BridgeError("world_timeout", "Game server did not respond in time"));
                 return;
             }
             try {
                 if (activeWorld != server) {
-                    throw new BridgeError(409, "world_changed", "The singleplayer world changed");
+                    throw new BridgeError("world_changed", "The singleplayer world changed");
                 }
                 result.complete(action.get());
             } catch (RuntimeException exception) {
@@ -931,10 +844,10 @@ public final class MinecraftAutomationBridge {
         try {
             return result.get(completionTimeoutSeconds, TimeUnit.SECONDS);
         } catch (TimeoutException exception) {
-            throw new BridgeError(504, "world_timeout", "Game server did not respond in time");
+            throw new BridgeError("world_timeout", "Game server did not respond in time");
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-            throw new BridgeError(503, "bridge_interrupted", "Bridge request was interrupted");
+            throw new BridgeError("bridge_interrupted", "Bridge request was interrupted");
         } catch (ExecutionException exception) {
             if (exception.getCause() instanceof RuntimeException runtime) {
                 throw runtime;
@@ -970,7 +883,7 @@ public final class MinecraftAutomationBridge {
 
     private JsonObject setWanderingTraderSpawning(MinecraftServer server, String expectedWorld, boolean enabled) {
         if (server != activeWorld || !worldFolder(server).equals(expectedWorld)) {
-            throw new BridgeError(409, "world_changed", "The loaded singleplayer save does not match expectedWorldFolder");
+            throw new BridgeError("world_changed", "The loaded singleplayer save does not match expectedWorldFolder");
         }
         var rule = server.getGameRules().getRule(GameRules.RULE_DO_TRADER_SPAWNING);
         if (rule.get() != enabled) {
@@ -983,11 +896,11 @@ public final class MinecraftAutomationBridge {
     private JsonObject setOverworldChunksToPlains(MinecraftServer server, String expectedWorld,
                                                  int minX, int maxX, int minZ, int maxZ) {
         if (server != activeWorld || !worldFolder(server).equals(expectedWorld)) {
-            throw new BridgeError(409, "world_changed", "The loaded singleplayer save does not match expectedWorldFolder");
+            throw new BridgeError("world_changed", "The loaded singleplayer save does not match expectedWorldFolder");
         }
         if (minX < -1875000 || maxX > 1874999 || minZ < -1875000 || maxZ > 1874999
                 || minX > maxX || minZ > maxZ || (long) (maxX - minX + 1) * (maxZ - minZ + 1) > 64) {
-            throw new BridgeError(400, "invalid_chunk_bounds", "Select between 1 and 64 Overworld chunks");
+            throw new BridgeError("invalid_chunk_bounds", "Select between 1 and 64 Overworld chunks");
         }
         var level = server.overworld();
         var plains = level.registryAccess().registryOrThrow(Registries.BIOME).getHolderOrThrow(Biomes.PLAINS);
@@ -1012,7 +925,7 @@ public final class MinecraftAutomationBridge {
 
     private static void requireExpectedWorld(MinecraftServer server, String expectedWorld) {
         if (!worldFolder(server).equals(expectedWorld)) {
-            throw new BridgeError(409, "world_changed", "The loaded singleplayer save does not match expectedWorldFolder");
+            throw new BridgeError("world_changed", "The loaded singleplayer save does not match expectedWorldFolder");
         }
     }
 
@@ -1024,41 +937,77 @@ public final class MinecraftAutomationBridge {
         return new BlockLocation(dimension(data), position(data), optionalSide(data));
     }
 
-    private static ServerLevel loadedLevel(MinecraftServer server, ResourceLocation dimension, BlockPos position) {
+    private static ServerLevel dimensionLevel(MinecraftServer server, ResourceLocation dimension) {
         ServerLevel level = server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension));
         if (level == null) {
-            throw new BridgeError(404, "unknown_dimension", "Dimension is unavailable: " + dimension);
+            throw new BridgeError("unknown_dimension", "Dimension is unavailable: " + dimension);
         }
+        return level;
+    }
+
+    private static ServerLevel loadedLevel(MinecraftServer server, ResourceLocation dimension, BlockPos position) {
+        ServerLevel level = dimensionLevel(server, dimension);
         if (!level.isInWorldBounds(position)) {
-            throw new BridgeError(400, "out_of_bounds", "Position is outside world bounds");
+            throw new BridgeError("out_of_bounds", "Position is outside world bounds");
         }
         if (!level.hasChunkAt(position)) {
-            throw new BridgeError(409, "chunk_not_loaded", "Position is in an unloaded chunk");
+            throw new BridgeError("chunk_not_loaded", "Position is in an unloaded chunk");
         }
         return level;
     }
 
-    private static ServerLevel fixtureLevel(MinecraftServer server, TestTarget fixture, String description) {
-        requireFixtureWorld(server, fixture.worldFolder, description);
-        return loadedLevel(server, fixture.dimension, fixture.position);
-    }
-
-    private static ServerLevel storageFixtureLevel(MinecraftServer server, StorageFixture fixture, String description) {
-        requireFixtureWorld(server, fixture.worldFolder, description);
-        ServerLevel level = loadedLevel(server, fixture.dimension, fixture.source);
-        loadedLevel(server, fixture.dimension, fixture.target);
-        return level;
-    }
-
-    private static void requireFixtureWorld(MinecraftServer server, String folder, String description) {
-        if (!folder.equals(worldFolder(server))) {
-            throw new BridgeError(403, "fixture_denied", "This world is not configured for " + description);
+    private static JsonObject loadExistingChunks(ServerLevel level, JsonArray requested) {
+        var source = level.getChunkSource();
+        var chunks = new LinkedHashSet<ChunkPos>();
+        for (JsonElement element : requested) {
+            if (!element.isJsonObject()) {
+                throw new IllegalArgumentException("Invalid chunk coordinate");
+            }
+            JsonObject entry = element.getAsJsonObject();
+            int x = coordinate(entry, "x");
+            int z = coordinate(entry, "z");
+            if (x < -1875000 || x >= 1875000 || z < -1875000 || z >= 1875000) {
+                throw new IllegalArgumentException("Chunk is outside world bounds");
+            }
+            ChunkPos pos = new ChunkPos(x, z);
+            if (!source.hasChunk(x, z) && source.chunkMap.read(pos).join()
+                    .filter(tag -> ChunkStatus.FULL.equals(ChunkStatus.byName(tag.getString("Status"))))
+                    .isEmpty()) {
+                throw new BridgeError("chunk_not_generated", "The requested chunk is not fully generated: " + pos);
+            }
+            chunks.add(pos);
         }
+        JsonArray loaded = new JsonArray();
+        for (ChunkPos chunk : chunks) {
+            source.addRegionTicket(TEMPORARY_CHUNK_TICKET, chunk, 0, chunk);
+            level.getChunk(chunk.x, chunk.z);
+            JsonObject entry = new JsonObject();
+            entry.addProperty("x", chunk.x);
+            entry.addProperty("z", chunk.z);
+            loaded.add(entry);
+        }
+        JsonObject result = new JsonObject();
+        result.add("loaded", loaded);
+        result.addProperty("ticketTicks", TEMPORARY_CHUNK_TICKS);
+        return result;
     }
 
-    static boolean isClearFixtureSite(ServerLevel level, BlockPos position) {
-        return level.getBlockState(position).is(Blocks.AIR)
-                && level.getBlockState(position.below()).isFaceSturdy(level, position.below(), Direction.UP);
+    private static JsonObject removeBlock(ServerLevel level, BlockPos position, ResourceLocation expectedBlock) {
+        BlockState state = level.getBlockState(position);
+        ResourceLocation actualBlock = ForgeRegistries.BLOCKS.getKey(state.getBlock());
+        if (!expectedBlock.equals(actualBlock)) {
+            throw new BridgeError("block_changed", "Expected " + expectedBlock + " but found " + actualBlock);
+        }
+        if (state.isAir() || state.hasBlockEntity() || level.getBlockEntity(position) != null
+                || !state.getFluidState().isEmpty() || state.getDestroySpeed(level, position) < 0) {
+            throw new BridgeError("block_not_removable", "The matched block cannot be removed by this tool");
+        }
+        if (!level.destroyBlock(position, true)) {
+            throw new BridgeError("block_not_removed", "The game did not remove the matched block");
+        }
+        JsonObject output = blockInfo(level, position);
+        output.addProperty("removed", actualBlock.toString());
+        return output;
     }
 
     private static JsonObject blockInfo(ServerLevel level, BlockPos position) {
@@ -1075,22 +1024,12 @@ public final class MinecraftAutomationBridge {
         return output;
     }
 
-    private static StorageFixture readStorageFixture(Path path) {
-        try {
-            JsonObject config = GSON.fromJson(Files.readString(path), JsonObject.class);
-            return new StorageFixture(stringField(config, "worldFolder"), dimension(config),
-                    position(objectField(config, "source")), position(objectField(config, "target")));
-        } catch (IOException | JsonParseException | IllegalArgumentException exception) {
-            throw new BridgeError(403, "fixture_disabled", "The storage fixture is not configured");
-        }
-    }
-
     private static TestTarget readTestTarget(Path path) {
         try {
             JsonObject target = GSON.fromJson(Files.readString(path), JsonObject.class);
             return new TestTarget(stringField(target, "worldFolder"), dimension(target), position(target));
         } catch (IOException | JsonParseException | IllegalArgumentException exception) {
-            throw new BridgeError(403, "test_target_unavailable", "Configure the test world and one permitted coordinate first");
+            throw new BridgeError("test_target_unavailable", "Configure the test world and one permitted coordinate first");
         }
     }
 
@@ -1098,20 +1037,20 @@ public final class MinecraftAutomationBridge {
                                            BlockPos position, BlockState expected, BlockState replacement) {
         if (!target.worldFolder.equals(worldFolder(server)) ||
                 !target.dimension.equals(dimension) || !target.position.equals(position)) {
-            throw new BridgeError(403, "test_target_denied", "World, dimension or position is outside the configured test target");
+            throw new BridgeError("test_target_denied", "World, dimension or position is outside the configured test target");
         }
 
         ServerLevel level = loadedLevel(server, dimension, position);
         BlockState before = level.getBlockState(position);
         if (!before.equals(expected)) {
-            throw new BridgeError(409, "block_changed", "Current block did not match the expected state: " + before);
+            throw new BridgeError("block_changed", "Current block did not match the expected state: " + before);
         }
         boolean changed = !before.equals(replacement);
         if (changed && !level.setBlock(position, replacement, Block.UPDATE_ALL)) {
-            throw new BridgeError(409, "write_refused", "Minecraft did not apply the requested block state");
+            throw new BridgeError("write_refused", "Minecraft did not apply the requested block state");
         }
         if (!level.getBlockState(position).equals(replacement)) {
-            throw new BridgeError(409, "write_mismatch", "The game reports a different block state after the write");
+            throw new BridgeError("write_mismatch", "The game reports a different block state after the write");
         }
         if (changed) {
             LOGGER.info("Minecraft Automation MCP test write in {} {} at {}: {} -> {}", target.worldFolder,
@@ -1128,7 +1067,7 @@ public final class MinecraftAutomationBridge {
             case "minecraft:oak_log[axis=x]" -> Blocks.OAK_LOG.defaultBlockState().setValue(RotatedPillarBlock.AXIS, Direction.Axis.X);
             case "minecraft:oak_log[axis=y]" -> Blocks.OAK_LOG.defaultBlockState().setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
             case "minecraft:oak_log[axis=z]" -> Blocks.OAK_LOG.defaultBlockState().setValue(RotatedPillarBlock.AXIS, Direction.Axis.Z);
-            default -> throw new BridgeError(400, "invalid_test_block", "Only air and an explicitly oriented oak log are accepted");
+            default -> throw new BridgeError("invalid_test_block", "Only air and an explicitly oriented oak log are accepted");
         };
     }
 
@@ -1138,7 +1077,7 @@ public final class MinecraftAutomationBridge {
 
     private static void requireGt() {
         if (!ModList.get().isLoaded("gtceu")) {
-            throw new BridgeError(409, "gt_unavailable", "GregTech CEu Modern is not loaded");
+            throw new BridgeError("gt_unavailable", "GregTech CEu Modern is not loaded");
         }
     }
 
@@ -1193,7 +1132,7 @@ public final class MinecraftAutomationBridge {
 
     private static void requireAe2() {
         if (!ModList.get().isLoaded("ae2")) {
-            throw new BridgeError(409, "ae2_unavailable", "Applied Energistics 2 is not loaded");
+            throw new BridgeError("ae2_unavailable", "Applied Energistics 2 is not loaded");
         }
     }
 
@@ -1217,17 +1156,17 @@ public final class MinecraftAutomationBridge {
             return Map.of();
         }
         if (!request.get("parts").isJsonArray() || request.getAsJsonArray("parts").size() > 128) {
-            throw new BridgeError(400, "invalid_parts", "Specify at most 128 part substitutions");
+            throw new BridgeError("invalid_parts", "Specify at most 128 part substitutions");
         }
         var parts = new LinkedHashMap<BlockPos, ResourceLocation>();
         for (var element : request.getAsJsonArray("parts")) {
             if (!element.isJsonObject()) {
-                throw new BridgeError(400, "invalid_part", "Provide an offset and block for each part");
+                throw new BridgeError("invalid_part", "Provide an offset and block for each part");
             }
             var part = element.getAsJsonObject();
             BlockPos offset = coordinates(objectField(part, "offset"));
             if (parts.putIfAbsent(offset, resourceId(part, "block")) != null) {
-                throw new BridgeError(400, "duplicate_part", "Choose distinct port offsets");
+                throw new BridgeError("duplicate_part", "Choose distinct port offsets");
             }
         }
         return parts;
@@ -1279,13 +1218,6 @@ public final class MinecraftAutomationBridge {
         return data;
     }
 
-    private static void respond(HttpExchange exchange, int status, JsonObject result) throws IOException {
-        byte[] body = GSON.toJson(result).getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
-        exchange.sendResponseHeaders(status, body.length);
-        exchange.getResponseBody().write(body);
-    }
-
     private record BlockLocation(ResourceLocation dimension, BlockPos position, Direction side) {
         ServerLevel level(MinecraftServer server) {
             return loadedLevel(server, dimension, position);
@@ -1298,15 +1230,11 @@ public final class MinecraftAutomationBridge {
 
     private record TestTarget(String worldFolder, ResourceLocation dimension, BlockPos position) {}
 
-    private record StorageFixture(String worldFolder, ResourceLocation dimension, BlockPos source, BlockPos target) {}
-
     static final class BridgeError extends RuntimeException {
-        private final int status;
         private final String code;
 
-        BridgeError(int status, String code, String message) {
+        BridgeError(String code, String message) {
             super(message);
-            this.status = status;
             this.code = code;
         }
 

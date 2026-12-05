@@ -5,6 +5,8 @@
 
 # Local bridge credentials and instance settings
 minecraft-automation-mcp-bridge.token
+minecraft-automation-mcp-http.token
+minecraft-automation-mcp-http.properties
 minecraft-automation-mcp-permissions.properties
 minecraft-automation-mcp-background-start
 minecraft-automation-mcp-test-target.json

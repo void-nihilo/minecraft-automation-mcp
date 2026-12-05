@@ -36,25 +36,25 @@ final class ItemHandlerOperations {
     static IItemHandler at(ServerLevel level, BlockPos position, Direction side) {
         BlockEntity entity = level.getBlockEntity(position);
         if (entity == null || entity.isRemoved()) {
-            throw new BridgeError(409, "item_handler_unavailable", "No live block entity at the requested location");
+            throw new BridgeError("item_handler_unavailable", "No live block entity at the requested location");
         }
         requireResolvedLoot(entity);
         var state = entity.getBlockState();
         if (state.getBlock() instanceof ChestBlock && state.getValue(ChestBlock.TYPE) != ChestType.SINGLE) {
             BlockPos other = position.relative(ChestBlock.getConnectedDirection(state));
             if (!level.hasChunkAt(other)) {
-                throw new BridgeError(409, "chunk_not_loaded", "The other half of the chest is in an unloaded chunk");
+                throw new BridgeError("chunk_not_loaded", "The other half of the chest is in an unloaded chunk");
             }
             requireResolvedLoot(level.getBlockEntity(other));
         }
         return entity.getCapability(ForgeCapabilities.ITEM_HANDLER, side).resolve().orElseThrow(
-                () -> new BridgeError(409, "item_handler_unavailable", "No Forge item interface on the requested side"));
+                () -> new BridgeError("item_handler_unavailable", "No Forge item interface on the requested side"));
     }
 
     private static void requireResolvedLoot(BlockEntity entity) {
         if (entity instanceof RandomizableContainerBlockEntity
                 && entity.saveWithoutMetadata().contains("LootTable", Tag.TAG_STRING)) {
-            throw new BridgeError(409, "unopened_loot_chest", "Open the container in game to resolve its loot table first");
+            throw new BridgeError("unopened_loot_chest", "Open the container in game to resolve its loot table first");
         }
     }
 
@@ -124,12 +124,12 @@ final class ItemHandlerOperations {
                                ServerLevel targetLevel, BlockPos targetPosition, Direction targetSide,
                                Integer targetSlot, int amount, String token) {
         if (sourceLevel == targetLevel && sourcePosition.equals(targetPosition)) {
-            throw new BridgeError(400, "same_container", "Source and target must have different positions");
+            throw new BridgeError("same_container", "Source and target must have different positions");
         }
         var source = at(sourceLevel, sourcePosition, sourceSide);
         var target = insertionTarget(targetLevel, targetPosition, targetSide);
         if (source == target) {
-            throw new BridgeError(400, "same_container", "Source and target expose the same item handler");
+            throw new BridgeError("same_container", "Source and target expose the same item handler");
         }
         ItemStack before = sourceStack(source, sourceSlot, amount, token);
         var plan = planInsertion(target, before.copyWithCount(amount), targetSlot);
@@ -137,7 +137,7 @@ final class ItemHandlerOperations {
             extract(source, sourceSlot, before, amount);
             plan.apply();
             if (!ItemStack.matches(source.getStackInSlot(sourceSlot), before.copyWithCount(before.getCount() - amount))) {
-                throw new BridgeError(409, "balance_mismatch", "The transfer endpoints may share item storage");
+                throw new BridgeError("balance_mismatch", "The transfer endpoints may share item storage");
             }
         } catch (RuntimeException failure) {
             try {
@@ -161,28 +161,28 @@ final class ItemHandlerOperations {
     static ItemStack sourceStack(IItemHandler handler, int slot, int amount, String token) {
         requireSlot(handler, slot);
         if (amount < 1) {
-            throw new BridgeError(400, "invalid_transfer", "Specify a positive transfer amount");
+            throw new BridgeError("invalid_transfer", "Specify a positive transfer amount");
         }
         ItemStack before = handler.getStackInSlot(slot).copy();
         if (before.isEmpty() || !stackToken(before).equals(token)) {
-            throw new BridgeError(409, "source_changed", "Source stack no longer matches the inventory read");
+            throw new BridgeError("source_changed", "Source stack no longer matches the inventory read");
         }
         if (before.getCount() < amount) {
-            throw new BridgeError(409, "insufficient_items", "Source slot contains fewer items than requested");
+            throw new BridgeError("insufficient_items", "Source slot contains fewer items than requested");
         }
         if (!ItemStack.matches(handler.extractItem(slot, amount, true), before.copyWithCount(amount))) {
-            throw new BridgeError(409, "extract_refused", "Source slot cannot export the full amount on this side");
+            throw new BridgeError("extract_refused", "Source slot cannot export the full amount on this side");
         }
         return before;
     }
 
     static void extract(IItemHandler handler, int slot, ItemStack before, int amount) {
         if (!ItemStack.matches(handler.getStackInSlot(slot), before)) {
-            throw new BridgeError(409, "source_changed", "Source stack changed before extraction");
+            throw new BridgeError("source_changed", "Source stack changed before extraction");
         }
         if (!ItemStack.matches(handler.extractItem(slot, amount, false), before.copyWithCount(amount))
                 || !ItemStack.matches(handler.getStackInSlot(slot), before.copyWithCount(before.getCount() - amount))) {
-            throw new BridgeError(409, "extract_refused", "Source slot did not retain the expected balance");
+            throw new BridgeError("extract_refused", "Source slot did not retain the expected balance");
         }
     }
 
@@ -210,7 +210,7 @@ final class ItemHandlerOperations {
             }
         }
         if (remaining != 0) {
-            throw new BridgeError(409, "target_full", "Target cannot accept the full amount on this side");
+            throw new BridgeError("target_full", "Target cannot accept the full amount on this side");
         }
         return new InsertionPlan(handler, moving, steps);
     }
@@ -243,7 +243,7 @@ final class ItemHandlerOperations {
 
     private static void requireSlot(IItemHandler handler, int slot) {
         if (slot < 0 || slot >= handler.getSlots()) {
-            throw new BridgeError(400, "invalid_slot", "The requested slot does not exist on this side");
+            throw new BridgeError("invalid_slot", "The requested slot does not exist on this side");
         }
     }
 
@@ -272,18 +272,18 @@ final class ItemHandlerOperations {
         void apply() {
             for (Insertion step : steps) {
                 if (!ItemStack.matches(handler.getStackInSlot(step.slot), step.before)) {
-                    throw new BridgeError(409, "target_changed", "Target slot changed before insertion");
+                    throw new BridgeError("target_changed", "Target slot changed before insertion");
                 }
                 attempted++;
                 ItemStack remainder = handler.insertItem(step.slot, moving.copyWithCount(step.amount), false);
                 if (!remainder.isEmpty()) {
-                    throw new BridgeError(409, "insert_refused", "The item handler refused part of the planned insertion");
+                    throw new BridgeError("insert_refused", "The item handler refused part of the planned insertion");
                 }
             }
             for (Insertion step : steps) {
                 if (!ItemStack.matches(handler.getStackInSlot(step.slot),
                         moving.copyWithCount(step.before.getCount() + step.amount))) {
-                    throw new BridgeError(409, "balance_mismatch", "Target slot did not retain the expected stack");
+                    throw new BridgeError("balance_mismatch", "Target slot did not retain the expected stack");
                 }
             }
         }

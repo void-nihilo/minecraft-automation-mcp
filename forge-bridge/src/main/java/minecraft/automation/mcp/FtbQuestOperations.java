@@ -49,14 +49,14 @@ final class FtbQuestOperations {
                           MeOperations.Endpoint endpoint) {
         ServerQuestFile file = ServerQuestFile.INSTANCE;
         if (file == null || file.isLoading() || !FTBTeamsAPI.api().isManagerLoaded()) {
-            throw new BridgeError(409, "ftb_quests_not_ready", "The FTB quest book or teams are still loading");
+            throw new BridgeError("ftb_quests_not_ready", "The FTB quest book or teams are still loading");
         }
         ServerPlayer player = server.getPlayerList().getPlayerByName(server.getSingleplayerProfile().getName());
         if (player == null) {
-            throw new BridgeError(409, "ftb_player_unavailable", "The singleplayer host has not joined the world yet");
+            throw new BridgeError("ftb_player_unavailable", "The singleplayer host has not joined the world yet");
         }
         Team team = FTBTeamsAPI.api().getManager().getTeamForPlayer(player).orElseThrow(() ->
-                new BridgeError(409, "ftb_team_unavailable", "The singleplayer host's FTB team is not available yet"));
+                new BridgeError("ftb_team_unavailable", "The singleplayer host's FTB team is not available yet"));
         TeamData data = file.getNullableTeamData(team.getId());
         if (data == null) {
             // Keep new-team reads out of the quest file's persistent team map.
@@ -70,7 +70,7 @@ final class FtbQuestOperations {
             case "get_ftb_quest" -> {
                 Quest quest = file.getQuest(id(request, "questId"));
                 if (quest == null) {
-                    throw new BridgeError(404, "ftb_quest_not_found", "No FTB quest matches questId");
+                    throw new BridgeError("ftb_quest_not_found", "No FTB quest matches questId");
                 }
                 yield view.detail(quest);
             }
@@ -90,22 +90,22 @@ final class FtbQuestOperations {
     private static Quest checkTask(ServerQuestFile file, Team team, QuestView view, ServerPlayer player, JsonObject request) {
         Task task = file.getTask(id(request, "taskId"));
         if (task == null) {
-            throw new BridgeError(404, "ftb_task_not_found", "No FTB task matches taskId");
+            throw new BridgeError("ftb_task_not_found", "No FTB task matches taskId");
         }
         if (!(task instanceof CheckmarkTask checkmark)) {
-            throw new BridgeError(409, "ftb_not_checkmark", "Only checkmark tasks can be checked off");
+            throw new BridgeError("ftb_not_checkmark", "Only checkmark tasks can be checked off");
         }
         Quest quest = checkmark.getQuest();
         if (view.data.isCompleted(checkmark)) {
             return quest;
         }
         if (view.data.isLocked() || !view.data.canStartTasks(quest)) {
-            throw new BridgeError(409, "ftb_task_locked", "The team or quest is locked");
+            throw new BridgeError("ftb_task_locked", "The team or quest is locked");
         }
         TeamData data = file.getOrCreateTeamData(team);
         file.withPlayerContext(player, () -> checkmark.submitTask(data, player));
         if (!data.isCompleted(checkmark)) {
-            throw new BridgeError(409, "ftb_checkmark_not_completed", "FTB did not accept this checkmark yet; check the task order");
+            throw new BridgeError("ftb_checkmark_not_completed", "FTB did not accept this checkmark yet; check the task order");
         }
         return quest;
     }
@@ -114,19 +114,19 @@ final class FtbQuestOperations {
                                          JsonObject request, MeOperations.Endpoint endpoint) {
         Task task = file.getTask(id(request, "taskId"));
         if (!(task instanceof ItemTask itemTask) || !itemTask.canInsertItem()) {
-            throw new BridgeError(409, "ftb_not_insertable", "FTB requires a resource-consuming item task that accepts insertion");
+            throw new BridgeError("ftb_not_insertable", "FTB requires a resource-consuming item task that accepts insertion");
         }
         Quest quest = itemTask.getQuest();
         if (view.data.isLocked() || !view.data.canStartTasks(quest) || view.data.isCompleted(itemTask)) {
-            throw new BridgeError(409, "ftb_task_locked", "The task is locked or already finished");
+            throw new BridgeError("ftb_task_locked", "The task is locked or already finished");
         }
         int amount = MinecraftAutomationBridge.coordinate(request, "amount");
         if (amount < 1 || amount > 64) {
-            throw new BridgeError(400, "invalid_ftb_amount", "Submit one to 64 items per call");
+            throw new BridgeError("invalid_ftb_amount", "Submit one to 64 items per call");
         }
         ResourceLocation item = ResourceLocation.tryParse(MinecraftAutomationBridge.stringField(request, "item"));
         if (item == null) {
-            throw new BridgeError(400, "invalid_ftb_item", "Use an item registry ID");
+            throw new BridgeError("invalid_ftb_item", "Use an item registry ID");
         }
         String token = MinecraftAutomationBridge.stringField(request, "expectedSourceToken");
         var grid = endpoint.grid();
@@ -136,12 +136,12 @@ final class FtbQuestOperations {
         ItemStack offered = key.toStack(amount);
         TeamData data = file.getOrCreateTeamData(team);
         if (itemTask.insert(data, offered.copy(), true).getCount() != 0) {
-            throw new BridgeError(409, "ftb_items_refused", "FTB rejected some or all of the requested items");
+            throw new BridgeError("ftb_items_refused", "FTB rejected some or all of the requested items");
         }
         MeOperations.withdraw(grid, storage, actor, key, amount, MeOperations.count(storage, key), () ->
                 file.withPlayerContext(player, () -> {
                     if (!itemTask.insert(data, offered, false).isEmpty()) {
-                        throw new BridgeError(409, "ftb_items_refused", "FTB did not accept the requested items");
+                        throw new BridgeError("ftb_items_refused", "FTB did not accept the requested items");
                     }
                 }), () -> { });
         JsonObject result = view.detail(quest);
@@ -153,7 +153,7 @@ final class FtbQuestOperations {
     private static Quest claimReward(ServerQuestFile file, QuestView view, ServerPlayer player, JsonObject request) {
         Reward reward = file.getReward(id(request, "rewardId"));
         if (reward == null) {
-            throw new BridgeError(404, "ftb_reward_not_found", "No FTB reward matches rewardId");
+            throw new BridgeError("ftb_reward_not_found", "No FTB reward matches rewardId");
         }
         Quest quest = reward.getQuest();
         TeamData data = view.data;
@@ -162,13 +162,13 @@ final class FtbQuestOperations {
             return quest;
         }
         if (!status.canClaim()) {
-            throw new BridgeError(409, "ftb_reward_locked", "Complete the quest before claiming its reward");
+            throw new BridgeError("ftb_reward_locked", "Complete the quest before claiming its reward");
         }
         if (reward instanceof ChoiceReward choice) {
             var table = choice.getTable();
             int index = request.has("choiceIndex") ? MinecraftAutomationBridge.coordinate(request, "choiceIndex") : -1;
             if (table == null || index < 0 || index >= table.getWeightedRewards().size()) {
-                throw new BridgeError(400, "ftb_reward_choice_required", "Choose a valid choiceIndex from the quest reward options");
+                throw new BridgeError("ftb_reward_choice_required", "Choose a valid choiceIndex from the quest reward options");
             }
             Reward selected = table.getWeightedRewards().get(index).getReward();
             if (data.markRewardAsClaimed(view.playerId, reward, System.currentTimeMillis())) {
@@ -176,12 +176,12 @@ final class FtbQuestOperations {
             }
         } else {
             if (request.has("choiceIndex")) {
-                throw new BridgeError(400, "ftb_reward_not_choice", "choiceIndex is only valid for a choice reward");
+                throw new BridgeError("ftb_reward_not_choice", "choiceIndex is only valid for a choice reward");
             }
             data.claimReward(player, reward, true);
         }
         if (!data.isRewardClaimed(view.playerId, reward)) {
-            throw new BridgeError(409, "ftb_reward_not_claimed", "FTB did not mark this reward as claimed");
+            throw new BridgeError("ftb_reward_not_claimed", "FTB did not mark this reward as claimed");
         }
         return quest;
     }
@@ -191,7 +191,7 @@ final class FtbQuestOperations {
         if (request.has("chapterId")) {
             Chapter chapter = file.getChapter(id(request, "chapterId"));
             if (chapter == null) {
-                throw new BridgeError(404, "ftb_chapter_not_found", "No FTB chapter matches chapterId");
+                throw new BridgeError("ftb_chapter_not_found", "No FTB chapter matches chapterId");
             }
             chapters = List.of(chapter);
         }

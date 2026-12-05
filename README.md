@@ -6,40 +6,54 @@
 
 ## 项目结构
 
-- `mcp/`：Node.js MCP 服务，通过标准输入输出与客户端通信。
-- `forge-bridge/`：Forge 桥接模组，在游戏服务端线程处理请求。
+- `forge-bridge/`：Forge 模组随游戏启动 Streamable HTTP MCP，游戏操作在服务端线程执行。
 
 ## 安装与连接
 
-运行 MCP 服务需要 Node.js 20 或更新版本。从源码构建桥接模组时，Gradle 工具链使用 JDK 17。使用 AE2、GTCEu 或 FTB Quests 功能时，需要在实例中安装对应模组。当前使用的是 GTCEu 1.4.4。
+HTTP 接入只需安装 Mod。从源码构建模组时，Gradle 工具链使用 JDK 17。使用 AE2、GTCEu 或 FTB Quests 功能时，需要在实例中安装对应模组。当前使用的是 GTCEu 1.4.4。
 
 1. 在项目根目录运行以下 PowerShell 命令。
 
    ```powershell
-   npm ci --prefix .\mcp
    Push-Location .\forge-bridge
    .\gradlew.bat build
    Pop-Location
    ```
 
 2. 将 `forge-bridge/build/libs/minecraft-automation-mcp-bridge-0.1.0.jar` 放入目标 Forge 实例的 `mods/`，用任意启动器启动并进入单人存档。升级时先移除旧版桥接 JAR。
-3. 将以下 MCP 配置添加到客户端。以 Codex 的 `config.toml` 为例，更新已有桥接条目，并将脚本路径改为本机的绝对路径。
+3. 在 Codex 的 `config.toml` 中，将原来同名条目替换为以下配置，再重启 Codex。本机直连按来源地址放行。
 
    ```toml
    [mcp_servers.minecraft-automation-mcp]
-   command = "node"
-   args = ["D:/path/to/minecraft-automation-mcp/mcp/server.mjs"]
+   url = "http://127.0.0.1:8765/mcp"
    ```
+
+### 通过 Tailscale 连接 Muse
+
+在游戏电脑上运行 `tailscale ip -4`，把结果填到 Forge 实例的 `config/minecraft-automation-mcp-http.properties`，再重启 Minecraft。
+
+```properties
+port=8765
+tailscaleAddress=
+tailscaleIpv6Address=
+tailscaleHostname=
+allowedTailscaleIpv4=
+allowedTailscaleIpv6=
+```
+
+两个 Tailscale 地址都留空时，只接受本机连接。可用 `tailscale ip -6` 获取游戏电脑的 Tailscale IPv6，填到 `tailscaleIpv6Address`。要用 MagicDNS 域名连接，把设备的完整 `.ts.net` 域名填到 `tailscaleHostname`，并配置该域名解析到的 Tailscale 地址。多个游戏实例同时运行时，为每个实例设置不同的 `port`。如 Windows 防火墙拦截，按需对 Tailscale 接口上的对应端口放行。Tailscale 访问规则也须允许 Muse 访问这个端口。
+
+将受信任客户端自己的 Tailscale IPv4 和 IPv6 分别填到 `allowedTailscaleIpv4` 和 `allowedTailscaleIpv6`。留空时不允许对应地址族的远程连接。Forge 以实际 TCP 来源地址判断身份，允许本机和明确配置的远程地址直连，其他来源返回 `403`。
+
+在 Muse 中添加 Streamable HTTP MCP，地址使用 `http://<游戏电脑的 Tailscale IPv4>:8765/mcp`，或使用已配置的 MagicDNS 域名。客户端无需配置令牌。Tailscale 加密跨设备流量。保持指向该端口的 Serve 转发关闭，远程客户端应直接连接 Mod。
 
 ## 选择实例与操作存档
 
-MCP 服务自动发现同一台机器、同一系统用户下运行桥接模组的游戏实例。只有一个实例时，可以省略 `instanceId`。多个实例同时运行时，先用 `list_game_instances` 查找目标实例，并在每次游戏操作中传入 `instanceId`。游戏重启后重新查询实例 ID。
+每个 HTTP 地址对应一个游戏实例。可以用 `list_game_instances` 或 `get_game_status` 查看该实例。通常省略 `instanceId`；如需传入，游戏重启后重新查询。
 
 1. 开始游戏任务时调用 `get_game_status`，确认 `connected` 和 `worldLoaded` 均为 `true`，并核对 `worldFolder`。实例列表为空时，检查桥接 JAR 是否放在目标实例的 `mods/` 下，以及 Minecraft 是否已启动。`worldLoaded` 为 `false` 时，先进入目标单人存档。
 2. 操作方块、容器或机器前，核对维度、坐标和目标状态。转移需要来源状态校验值时，先通过对应查询工具读取最新值。
 3. 写入后通过 MCP 读回验证。写入超时也先查询实际状态，再决定是否重试。
-
-实例注册信息和鉴权令牌由桥接模组在本机管理。鉴权令牌应留在本机。
 
 ## AI 作弊权限
 
@@ -50,7 +64,7 @@ allowTestFixtures=false
 allowTestBlockWrites=false
 ```
 
-- `allowTestFixtures` 控制箱子、工作台备料和树场测试夹具。这些测试可能生成物品或临时方块。
+- `allowTestFixtures` 控制树场测试夹具。测试可能生成物品或临时方块。
 - `allowTestBlockWrites` 控制 `set_test_block` 对指定测试坐标的直接修改。
 
 保存配置后，下一次作弊相关请求会按新权限判断，无需重启 Minecraft。权限按实例管理，测试仍需匹配已配置的存档和坐标。调用 `get_game_status` 可通过 `cheatPermissions` 查看当前生效的权限。
@@ -61,16 +75,18 @@ allowTestBlockWrites=false
 
 ## MCP 工具
 
-工具参数见 [mcp/server.mjs](mcp/server.mjs)。
+工具参数见 [Forge MCP 工具目录](forge-bridge/src/main/resources/minecraft-automation-mcp-tools.json)。
 
 ### 实例与世界
 
 | 任务 | MCP 工具 |
 | --- | --- |
-| 发现运行中的实例，查询存档和玩家状态 | `list_game_instances`、`get_game_status` |
+| 查询当前连接的实例、存档和玩家状态 | `list_game_instances`、`get_game_status` |
 | 读取方块状态 | `get_block` |
 | 设置流浪商人生成，或将指定主世界区块的生物群系改为平原 | `set_wandering_trader_spawning`、`set_overworld_chunks_to_plains` |
 | 从 ME 取用方块并放置到指定位置 | `place_block_from_me` |
+| 按坐标拆除一个方块并正常掉落，要求存档及方块 ID 一致 | `remove_block` |
+| 临时加载已生成的区块，区块票在 2,400 游戏刻后自动到期 | `load_existing_chunks` |
 
 ### 库存与搬运
 
@@ -149,4 +165,4 @@ AE2 订单默认由 AE2 发料，机器产物经配置好的回料路径回到 M
 
 ## 开发检查
 
-修改 MCP 工具时，同步核对 `mcp/server.mjs` 中的参数与 Forge 桥接处理逻辑。修改 `mcp/server.mjs` 后，在项目根目录运行 `node --check mcp/server.mjs`。修改 Forge 代码后，在 `forge-bridge/` 下运行 `.\gradlew.bat build`。
+修改 MCP 工具时，同步更新 Mod 随附的 JSON 工具目录和 Forge 处理逻辑。在 `forge-bridge/` 下运行 `.\gradlew.bat build`。

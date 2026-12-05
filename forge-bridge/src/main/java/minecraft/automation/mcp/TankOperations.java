@@ -77,15 +77,15 @@ final class TankOperations {
                                ServerLevel targetLevel, BlockPos targetPosition, Direction targetSide, int amount,
                                String expectedFluidToken) {
         if (sourceLevel == targetLevel && sourcePosition.equals(targetPosition)) {
-            throw new BridgeError(400, "same_tank", "Source and target must be different tanks");
+            throw new BridgeError("same_tank", "Source and target must be different tanks");
         }
         if (amount < 1) {
-            throw new BridgeError(400, "invalid_transfer", "Specify a positive transfer amount in mB");
+            throw new BridgeError("invalid_transfer", "Specify a positive transfer amount in mB");
         }
         IFluidHandler source = tankAt(sourceLevel, sourcePosition, sourceSide);
         IFluidHandler target = fillingTarget(targetLevel, targetPosition, targetSide);
         if (source == target) {
-            throw new BridgeError(400, "same_tank", "Source and target expose the same fluid handler");
+            throw new BridgeError("same_tank", "Source and target expose the same fluid handler");
         }
         var sourceBalances = balances(source);
         var targetBalances = balances(target);
@@ -97,7 +97,7 @@ final class TankOperations {
             drain(source, sourceBalances, moving);
             fill(target, targetBalances, moving);
             if (!balances(source).equals(adjusted(sourceBalances, moving, -amount))) {
-                throw new BridgeError(409, "balance_mismatch", "The transfer endpoints may share fluid storage");
+                throw new BridgeError("balance_mismatch", "The transfer endpoints may share fluid storage");
             }
         } catch (RuntimeException failure) {
             try {
@@ -138,12 +138,12 @@ final class TankOperations {
     static IFluidHandler tankAt(ServerLevel level, BlockPos position, Direction side) {
         BlockEntity entity = level.getBlockEntity(position);
         if (entity == null || entity.isRemoved()) {
-            throw new BridgeError(409, "tank_unavailable", "No fluid handler at the given position");
+            throw new BridgeError("tank_unavailable", "No fluid handler at the given position");
         }
         IFluidHandler tank = entity.getCapability(ForgeCapabilities.FLUID_HANDLER, side).resolve().orElseThrow(
-                () -> new BridgeError(409, "tank_unavailable", "No Forge fluid handler on the requested side"));
+                () -> new BridgeError("tank_unavailable", "No Forge fluid handler on the requested side"));
         if (tank.getTanks() < 1) {
-            throw new BridgeError(409, "tank_unavailable", "The fluid handler does not expose any readable tanks");
+            throw new BridgeError("tank_unavailable", "The fluid handler does not expose any readable tanks");
         }
         return tank;
     }
@@ -163,12 +163,12 @@ final class TankOperations {
         for (var entry : before.entrySet()) {
             if (entry.getKey().token(entry.getValue()).equals(token)) {
                 if (entry.getValue() < amount) {
-                    throw new BridgeError(409, "insufficient_fluid", "Source tank contains less fluid than requested");
+                    throw new BridgeError("insufficient_fluid", "Source tank contains less fluid than requested");
                 }
                 return entry.getKey().stack(amount);
             }
         }
-        throw new BridgeError(409, "source_changed", "Source fluid no longer matches the tank read");
+        throw new BridgeError("source_changed", "Source fluid no longer matches the tank read");
     }
 
     static long amount(Map<FluidVariant, Long> balances, FluidStack fluid) {
@@ -189,27 +189,27 @@ final class TankOperations {
 
     static void requireDrain(IFluidHandler tank, FluidStack moving) {
         if (!matches(tank.drain(moving.copy(), SIMULATE), moving)) {
-            throw new BridgeError(409, "drain_refused", "Source cannot drain the full fluid amount");
+            throw new BridgeError("drain_refused", "Source cannot drain the full fluid amount");
         }
     }
 
     static void requireFill(IFluidHandler tank, FluidStack moving) {
         if (tank.fill(moving.copy(), SIMULATE) != moving.getAmount()) {
-            throw new BridgeError(409, "target_full", "Target cannot accept the full fluid amount");
+            throw new BridgeError("target_full", "Target cannot accept the full fluid amount");
         }
     }
 
     static void drain(IFluidHandler tank, Map<FluidVariant, Long> before, FluidStack moving) {
         if (!matches(tank.drain(moving.copy(), EXECUTE), moving)
                 || !balances(tank).equals(adjusted(before, moving, -moving.getAmount()))) {
-            throw new BridgeError(409, "drain_refused", "Source did not retain the expected fluid balances");
+            throw new BridgeError("drain_refused", "Source did not retain the expected fluid balances");
         }
     }
 
     static void fill(IFluidHandler tank, Map<FluidVariant, Long> before, FluidStack moving) {
         if (tank.fill(moving.copy(), EXECUTE) != moving.getAmount()
                 || !balances(tank).equals(adjusted(before, moving, moving.getAmount()))) {
-            throw new BridgeError(409, "fill_refused", "Target did not retain the expected fluid balances");
+            throw new BridgeError("fill_refused", "Target did not retain the expected fluid balances");
         }
     }
 

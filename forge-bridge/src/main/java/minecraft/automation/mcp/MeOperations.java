@@ -78,7 +78,7 @@ final class MeOperations {
     static JsonObject transfer(IItemHandler handler, IGrid grid, IActionSource actor, boolean toMe,
                                ResourceLocation itemId, int amount, Integer slot, String expectedSourceToken) {
         if (amount < 1) {
-            throw new BridgeError(400, "invalid_transfer", "Specify a positive amount");
+            throw new BridgeError("invalid_transfer", "Specify a positive amount");
         }
         MEStorage storage = grid.getStorageService().getInventory();
         long before;
@@ -86,15 +86,15 @@ final class MeOperations {
         int moved = amount;
         if (toMe) {
             if (slot == null) {
-                throw new BridgeError(400, "invalid_source_slot", "Specify the source slot for a deposit");
+                throw new BridgeError("invalid_source_slot", "Specify the source slot for a deposit");
             }
             ItemStack current = ItemHandlerOperations.sourceStack(handler, slot, amount, expectedSourceToken);
             AEItemKey key = AEItemKey.of(current);
             if (key == null || !key.getId().equals(itemId)) {
-                throw new BridgeError(409, "source_changed", "Source stack does not match the requested item");
+                throw new BridgeError("source_changed", "Source stack does not match the requested item");
             }
             if (!ItemStack.isSameItemSameTags(current, key.toStack())) {
-                throw new BridgeError(409, "unsupported_item", "AE2 cannot represent this stack exactly");
+                throw new BridgeError("unsupported_item", "AE2 cannot represent this stack exactly");
             }
             before = count(storage, key);
             moved = deposit(grid, storage, actor, key, amount,
@@ -122,7 +122,7 @@ final class MeOperations {
     static int deposit(IGrid grid, MEStorage storage, IActionSource actor, AEKey key, int amount,
                        Runnable withdrawSource, IntConsumer settleSource) {
         if (mutateMe(grid, storage, actor, key, amount, true, Actionable.SIMULATE) != amount) {
-            throw new BridgeError(409, "me_transfer_refused", "ME cannot accept the full requested amount");
+            throw new BridgeError("me_transfer_refused", "ME cannot accept the full requested amount");
         }
 
         try {
@@ -147,14 +147,14 @@ final class MeOperations {
             settleSource.accept(accepted);
         }
         if (accepted == 0) {
-            throw new BridgeError(409, "me_transfer_refused", "ME did not accept any of the requested amount");
+            throw new BridgeError("me_transfer_refused", "ME did not accept any of the requested amount");
         }
         return accepted;
     }
 
     static void requireWithdrawal(IGrid grid, MEStorage storage, IActionSource actor, AEKey key, int amount) {
         if (mutateMe(grid, storage, actor, key, amount, false, Actionable.SIMULATE) != amount) {
-            throw new BridgeError(409, "me_transfer_refused", "ME cannot extract the full amount");
+            throw new BridgeError("me_transfer_refused", "ME cannot extract the full amount");
         }
     }
 
@@ -166,7 +166,7 @@ final class MeOperations {
             long extracted = mutateMe(grid, storage, actor, key, amount, false, Actionable.MODULATE);
             after = count(storage, key);
             if (extracted != amount || !matchesWithdrawal(before, amount, after)) {
-                throw new BridgeError(409, "me_transfer_refused", "ME did not retain the planned balance");
+                throw new BridgeError("me_transfer_refused", "ME did not retain the planned balance");
             }
             putTarget.run();
         } catch (RuntimeException failure) {
@@ -210,7 +210,7 @@ final class MeOperations {
                 return type.cast(key);
             }
         }
-        throw new BridgeError(409, "source_changed", "ME stack no longer matches the inventory read");
+        throw new BridgeError("source_changed", "ME stack no longer matches the inventory read");
     }
 
     static String meToken(AEKey key, long count) {
@@ -232,7 +232,7 @@ final class MeOperations {
     static IActionSource playerAction(ServerLevel level) {
         var players = level.getServer().getPlayerList().getPlayers();
         if (players.isEmpty()) {
-            throw new BridgeError(409, "no_player", "Enter the singleplayer world first");
+            throw new BridgeError("no_player", "Enter the singleplayer world first");
         }
         return IActionSource.ofPlayer(players.get(0));
     }
@@ -240,11 +240,11 @@ final class MeOperations {
     record Endpoint(ServerLevel level, BlockPos position, Direction side) {
         IGrid grid() {
             if (!level.isInWorldBounds(position) || !level.hasChunkAt(position)) {
-                throw new BridgeError(409, "me_unavailable", "The ME endpoint must be in a loaded chunk");
+                throw new BridgeError("me_unavailable", "The ME endpoint must be in a loaded chunk");
             }
             var host = GridHelper.getNodeHost(level, position);
             if (host == null) {
-                throw new BridgeError(409, "not_me_node", "The position does not expose an AE2 network node");
+                throw new BridgeError("not_me_node", "The position does not expose an AE2 network node");
             }
             if (side != null) {
                 return activeGrid(host.getGridNode(side));
@@ -261,7 +261,7 @@ final class MeOperations {
                     continue;
                 }
                 if (selectedGrid != null && selectedGrid != candidateGrid) {
-                    throw new BridgeError(409, "ambiguous_me_node", "Several ME networks are exposed here; specify the side");
+                    throw new BridgeError("ambiguous_me_node", "Several ME networks are exposed here; specify the side");
                 }
                 if (selected == null || !selected.isActive()) {
                     selected = candidate;
@@ -275,7 +275,7 @@ final class MeOperations {
     private static IGrid activeGrid(IGridNode node) {
         IGrid grid = node == null ? null : node.getGrid();
         if (grid == null || !node.isActive() || !grid.getEnergyService().isNetworkPowered()) {
-            throw new BridgeError(409, "me_offline", "No active powered ME node is available on the selected side");
+            throw new BridgeError("me_offline", "No active powered ME node is available on the selected side");
         }
         return grid;
     }

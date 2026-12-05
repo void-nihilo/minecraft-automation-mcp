@@ -36,7 +36,7 @@ final class HostInventoryOperations {
     static JsonObject transfer(MinecraftServer server, MeOperations.Endpoint endpoint, int slot,
                                ResourceLocation item, int amount, String token, boolean toMe) {
         if (slot < 0 || slot >= Inventory.INVENTORY_SIZE || amount < 1) {
-            throw new BridgeError(400, "invalid_inventory_transfer", "Use a main inventory slot and a positive amount");
+            throw new BridgeError("invalid_inventory_transfer", "Use a main inventory slot and a positive amount");
         }
         ServerPlayer player = host(server);
         Inventory inventory = player.getInventory();
@@ -49,10 +49,10 @@ final class HostInventoryOperations {
         if (toMe) {
             key = AEItemKey.of(source);
             if (key == null || !key.getId().equals(item) || !ItemHandlerOperations.stackToken(source).equals(token)) {
-                throw new BridgeError(409, "source_changed", "The host inventory slot no longer matches the requested stack");
+                throw new BridgeError("source_changed", "The host inventory slot no longer matches the requested stack");
             }
             if (source.getCount() < amount || !ItemStack.isSameItemSameTags(source, key.toStack())) {
-                throw new BridgeError(409, "invalid_source_stack", "The inventory slot cannot supply the requested stack exactly");
+                throw new BridgeError("invalid_source_stack", "The inventory slot cannot supply the requested stack exactly");
             }
             moved = MeOperations.deposit(grid, storage, actor, key, amount,
                     () -> inventory.setItem(slot, source.copyWithCount(source.getCount() - amount)),
@@ -62,7 +62,7 @@ final class HostInventoryOperations {
             ItemStack stack = key.toStack();
             if ((!source.isEmpty() && !ItemStack.isSameItemSameTags(source, stack))
                     || amount > Math.min(stack.getMaxStackSize(), inventory.getMaxStackSize()) - source.getCount()) {
-                throw new BridgeError(409, "target_full", "The host inventory slot does not have enough room");
+                throw new BridgeError("target_full", "The host inventory slot does not have enough room");
             }
             MeOperations.withdraw(grid, storage, actor, key, amount, MeOperations.count(storage, key),
                     () -> inventory.setItem(slot, stack.copyWithCount(source.getCount() + amount)),
@@ -83,7 +83,7 @@ final class HostInventoryOperations {
     static ServerPlayer host(MinecraftServer server) {
         ServerPlayer player = server.getPlayerList().getPlayerByName(server.getSingleplayerProfile().getName());
         if (player == null) {
-            throw new BridgeError(409, "no_player", "The singleplayer host has not joined the world yet");
+            throw new BridgeError("no_player", "The singleplayer host has not joined the world yet");
         }
         return player;
     }

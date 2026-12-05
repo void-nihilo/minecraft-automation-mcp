@@ -15,14 +15,14 @@ final class GtBoilerProtection {
     static void beforeItemInsertion(ServerLevel level, BlockPos position) {
         SteamSolidBoilerMachine boiler = protectedBoilerAt(level, position);
         if (boiler != null && (boiler.isHasNoWater() || boiler.waterTank.getFluidInTank(0).isEmpty())) {
-            throw new BridgeError(409, "boiler_needs_water", "Confirm water in the solid boiler before adding fuel");
+            throw new BridgeError("boiler_needs_water", "Confirm water in the solid boiler before adding fuel");
         }
     }
 
     static void beforeFluidInsertion(ServerLevel level, BlockPos position) {
         SteamSolidBoilerMachine boiler = protectedBoilerAt(level, position);
         if (boiler != null && boiler.isHasNoWater()) {
-            throw new BridgeError(409, "dry_boiler", "The boiler entered a dry state and must be checked before filling");
+            throw new BridgeError("dry_boiler", "The boiler entered a dry state and must be checked before filling");
         }
     }
 
