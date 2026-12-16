@@ -287,15 +287,15 @@ final class GtMachineOperations {
         var actor = MeOperations.playerAction(endpoint.level());
         var storage = grid.getStorageService().getInventory();
         var tape = MeOperations.resolveMeStack(storage, AEItemKey.class, ResourceLocation.tryParse("gtceu:duct_tape"), expectedToken);
-        long stock = MeOperations.count(storage, tape);
         if (MeOperations.mutateMe(grid, storage, actor, tape, 1, false, Actionable.SIMULATE) != 1) {
             throw new BridgeError("missing_duct_tape", "ME could not supply one duct tape");
         }
         byte before = hatch.getMaintenanceProblems();
         boolean taped = hatch.isTaped();
+        long taken = 0;
         try {
-            if (MeOperations.mutateMe(grid, storage, actor, tape, 1, false, Actionable.MODULATE) != 1
-                    || MeOperations.count(storage, tape) != stock - 1) {
+            taken = MeOperations.mutateMe(grid, storage, actor, tape, 1, false, Actionable.MODULATE);
+            if (taken != 1) {
                 throw new BridgeError("missing_duct_tape", "ME did not supply one duct tape");
             }
             hatch.fixAllMaintenanceProblems();
@@ -307,7 +307,7 @@ final class GtMachineOperations {
             try {
                 hatch.setMaintenanceProblems(before);
                 hatch.setTaped(taped);
-                MeOperations.restoreMe(storage, actor, tape, stock);
+                MeOperations.returnToMe(storage, actor, tape, taken);
             } catch (RuntimeException rollback) {
                 failure.addSuppressed(rollback);
                 throw new IllegalStateException("GT maintenance rollback did not finish", failure);

@@ -4,10 +4,10 @@ import appeng.api.config.Actionable;
 import appeng.api.stacks.AEItemKey;
 import com.google.gson.JsonObject;
 import com.gregtechceu.gtceu.api.block.IMachineBlock;
+import com.gregtechceu.gtceu.api.item.MetaMachineItem;
 import com.gregtechceu.gtceu.api.machine.MetaMachine;
 import minecraft.automation.mcp.MinecraftAutomationBridge.BridgeError;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
@@ -17,12 +17,14 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
+import net.minecraftforge.fml.ModList;
 
-/** Places one plain BlockItem from ME onto a verified, empty floor position. */
+/** Places one BlockItem from ME onto a loaded air position. */
 final class MeBlockPlacementOperations {
     private MeBlockPlacementOperations() {}
 
-    static JsonObject place(ServerLevel level, BlockPos target, MeOperations.Endpoint endpoint, ResourceLocation itemId, String expectedMeToken) {
+    static JsonObject place(ServerLevel level, BlockPos target, MeOperations.Endpoint endpoint,
+                            ResourceLocation itemId, String expectedMeToken) {
         requireTarget(level, target);
 
         var grid = endpoint.grid();
@@ -30,9 +32,6 @@ final class MeBlockPlacementOperations {
         var actor = MeOperations.playerAction(endpoint.level());
         AEItemKey key = MeOperations.resolveMeStack(storage, AEItemKey.class, itemId, expectedMeToken);
         ItemStack stack = key.toStack();
-        if (!stack.isEmpty() && stack.hasTag()) {
-            throw new BridgeError("unsupported_item_data", "Block placement only accepts an untagged BlockItem");
-        }
         if (!(stack.getItem() instanceof BlockItem blockItem)) {
             throw new BridgeError("not_block_item", "The ME item is not a placeable BlockItem");
         }
@@ -43,24 +42,26 @@ final class MeBlockPlacementOperations {
                 || !state.canSurvive(level, target)) {
             throw new BridgeError("unsupported_block_state", "The BlockItem default state is not valid at the target");
         }
-        if (block instanceof IMachineBlock && !(stack.getItem() instanceof com.gregtechceu.gtceu.api.item.MetaMachineItem)) {
-            throw new BridgeError("unsupported_machine_item", "GT machine blocks require their registered MetaMachineItem");
-        }
+        boolean gtLoaded = ModList.get().isLoaded("gtceu");
+        boolean isGtMachine = gtLoaded && GtPlacementHelper.validateBeforePlace(block, stack);
 
         long before = MeOperations.count(storage, key);
         MeOperations.requireWithdrawal(grid, storage, actor, key, 1);
+        long taken = 0;
         try {
-            if (MeOperations.mutateMe(grid, storage, actor, key, 1, false, Actionable.MODULATE) != 1
-                    || !MeOperations.matchesWithdrawal(before, 1, MeOperations.count(storage, key))) {
+            taken = MeOperations.mutateMe(grid, storage, actor, key, 1, false, Actionable.MODULATE);
+            if (taken != 1) {
                 throw new BridgeError("me_withdrawal_failed", "ME did not withdraw exactly one BlockItem");
             }
             if (!level.setBlock(target, state, Block.UPDATE_ALL)
                     || !level.getBlockState(target).equals(state)) {
                 throw new BridgeError("placement_failed", "The target did not retain the BlockItem default state");
             }
-            if (block instanceof IMachineBlock && MetaMachine.getMachine(level, target) == null) {
-                throw new BridgeError("machine_initialization_failed",
-                        "The GT machine block entity did not initialize from its default state");
+            if (stack.hasTag()) {
+                BlockItem.updateCustomBlockEntityTag(level, null, target, stack);
+            }
+            if (isGtMachine) {
+                GtPlacementHelper.verifyInitialized(level, target);
             }
         } catch (RuntimeException failure) {
             try {
@@ -70,7 +71,7 @@ final class MeBlockPlacementOperations {
                 if (!level.getBlockState(target).isAir()) {
                     throw new IllegalStateException("Could not restore the target block to air");
                 }
-                MeOperations.restoreMe(storage, actor, key, before);
+                MeOperations.returnToMe(storage, actor, key, taken);
             } catch (RuntimeException rollback) {
                 failure.addSuppressed(rollback);
                 throw new IllegalStateException("ME block placement rollback did not finish", failure);
@@ -85,7 +86,7 @@ final class MeBlockPlacementOperations {
         result.addProperty("meAfter", MeOperations.count(storage, key));
         result.add("position", MinecraftAutomationBridge.positionJson(target));
         result.addProperty("blockState", state.toString());
-        result.addProperty("gtMachineInitialized", block instanceof IMachineBlock);
+        result.addProperty("gtMachineInitialized", isGtMachine);
         return result;
     }
 
@@ -94,13 +95,30 @@ final class MeBlockPlacementOperations {
                 || !level.getBlockState(target).isAir()) {
             throw new BridgeError("placement_site_unavailable", "The target must be a loaded air block");
         }
-        BlockPos floorPosition = target.below();
-        if (!level.isInWorldBounds(floorPosition) || !level.hasChunkAt(floorPosition)
-                || !level.getBlockState(floorPosition).isFaceSturdy(level, floorPosition, Direction.UP)) {
-            throw new BridgeError("unsupported_floor", "The target must sit above a sturdy, solid floor block");
-        }
         if (!level.getEntitiesOfClass(LivingEntity.class, new AABB(target), LivingEntity::isAlive).isEmpty()) {
             throw new BridgeError("placement_site_occupied", "A living entity occupies the target block");
+        }
+    }
+
+    private static final class GtPlacementHelper {
+        private GtPlacementHelper() {}
+
+        static boolean validateBeforePlace(Block block, ItemStack stack) {
+            if (block instanceof IMachineBlock) {
+                if (!(stack.getItem() instanceof MetaMachineItem)) {
+                    throw new BridgeError("unsupported_machine_item",
+                            "GT machine blocks require their registered MetaMachineItem");
+                }
+                return true;
+            }
+            return false;
+        }
+
+        static void verifyInitialized(ServerLevel level, BlockPos target) {
+            if (MetaMachine.getMachine(level, target) == null) {
+                throw new BridgeError("machine_initialization_failed",
+                        "The GT machine block entity did not initialize from its default state");
+            }
         }
     }
 }

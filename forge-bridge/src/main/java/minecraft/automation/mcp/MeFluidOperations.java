@@ -37,7 +37,9 @@ final class MeFluidOperations {
         AEFluidKey key;
         FluidStack moving;
         if (toMe) {
-            moving = TankOperations.select(tankBalances, expectedSourceToken, amount);
+            moving = expectedSourceToken != null
+                    ? TankOperations.select(tankBalances, expectedSourceToken, amount)
+                    : TankOperations.selectByFluid(tankBalances, fluidId, amount);
             key = AEFluidKey.of(moving);
             if (key == null || !key.getId().equals(fluidId)) {
                 throw new BridgeError("source_changed", "Tank fluid no longer matches the tank read");
@@ -102,28 +104,31 @@ final class MeFluidOperations {
 
         MeOperations.requireWithdrawal(grid, storage, actor, fluid, amount);
         MeOperations.requireWithdrawal(grid, storage, actor, emptyBucket, 1);
-        long fluidBefore = MeOperations.count(storage, fluid);
-        long emptyBefore = MeOperations.count(storage, emptyBucket);
-        long filledBefore = MeOperations.count(storage, filledBucket);
-        long filledExpected = filledBefore == Long.MAX_VALUE ? filledBefore : filledBefore + 1;
 
+        long fluidTaken = 0;
+        long emptyTaken = 0;
+        long filledInserted = 0;
         try {
-            if (MeOperations.mutateMe(grid, storage, actor, fluid, amount, false, Actionable.MODULATE) != amount
-                    || !MeOperations.matchesWithdrawal(fluidBefore, amount, MeOperations.count(storage, fluid))
-                    || MeOperations.mutateMe(grid, storage, actor, emptyBucket, 1, false, Actionable.MODULATE) != 1
-                    || !MeOperations.matchesWithdrawal(emptyBefore, 1, MeOperations.count(storage, emptyBucket))) {
-                throw new BridgeError("bucket_input_refused", "ME did not provide the requested fluid and bucket");
+            fluidTaken = MeOperations.mutateMe(grid, storage, actor, fluid, amount, false, Actionable.MODULATE);
+            if (fluidTaken != amount) {
+                throw new BridgeError("bucket_input_refused", "ME did not provide the requested fluid");
             }
-            if (MeOperations.mutateMe(grid, storage, actor, filledBucket, 1, true, Actionable.SIMULATE) != 1
-                    || MeOperations.mutateMe(grid, storage, actor, filledBucket, 1, true, Actionable.MODULATE) != 1
-                    || MeOperations.count(storage, filledBucket) != filledExpected) {
-                throw new BridgeError("bucket_output_refused", "ME did not retain the filled bucket");
+            emptyTaken = MeOperations.mutateMe(grid, storage, actor, emptyBucket, 1, false, Actionable.MODULATE);
+            if (emptyTaken != 1) {
+                throw new BridgeError("bucket_input_refused", "ME did not provide an empty bucket");
+            }
+            if (MeOperations.mutateMe(grid, storage, actor, filledBucket, 1, true, Actionable.SIMULATE) != 1) {
+                throw new BridgeError("bucket_output_refused", "ME cannot store the filled bucket");
+            }
+            filledInserted = MeOperations.mutateMe(grid, storage, actor, filledBucket, 1, true, Actionable.MODULATE);
+            if (filledInserted != 1) {
+                throw new BridgeError("bucket_output_refused", "ME did not accept the filled bucket");
             }
         } catch (RuntimeException failure) {
             try {
-                MeOperations.restoreMe(storage, actor, filledBucket, filledBefore);
-                MeOperations.restoreMe(storage, actor, emptyBucket, emptyBefore);
-                MeOperations.restoreMe(storage, actor, fluid, fluidBefore);
+                MeOperations.takeBackFromMe(storage, actor, filledBucket, filledInserted);
+                MeOperations.returnToMe(storage, actor, emptyBucket, emptyTaken);
+                MeOperations.returnToMe(storage, actor, fluid, fluidTaken);
             } catch (RuntimeException rollback) {
                 failure.addSuppressed(rollback);
                 throw new IllegalStateException("ME bucket filling rollback did not finish", failure);

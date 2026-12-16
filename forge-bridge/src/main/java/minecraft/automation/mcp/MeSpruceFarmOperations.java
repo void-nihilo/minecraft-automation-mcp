@@ -33,7 +33,7 @@ final class MeSpruceFarmOperations {
         if (level.isEmptyBlock(root)) {
             GiantSpruceOperations.plantFromMe(level, root, endpoint);
         } else if (!GiantSpruceOperations.growing(level, root)) {
-            GiantSpruceOperations.run(level, root, endpoint, null);
+            GiantSpruceOperations.run(level, root, endpoint, false);
         }
         plot = requested;
         state = "waiting";
@@ -53,9 +53,7 @@ final class MeSpruceFarmOperations {
         try {
             looseDropsRecovered += GiantSpruceOperations.recoverLooseDrops(plot.level, plot.root, plot.endpoint);
             if (!GiantSpruceOperations.growing(plot.level, plot.root)) {
-                JsonObject plan = GiantSpruceOperations.run(plot.level, plot.root, plot.endpoint, null);
-                JsonObject harvest = GiantSpruceOperations.run(plot.level, plot.root, plot.endpoint,
-                        plan.get("plan").getAsString());
+                JsonObject harvest = GiantSpruceOperations.run(plot.level, plot.root, plot.endpoint, true);
                 treesHarvested++;
                 logsStored += harvest.get("logs").getAsInt();
                 lastDrops = harvest.getAsJsonObject("dropsStored");
@@ -81,7 +79,7 @@ final class MeSpruceFarmOperations {
             result.addProperty("dimension", plot.level.dimension().location().toString());
             result.add("position", MinecraftAutomationBridge.positionJson(plot.root));
             result.addProperty("driveDimension", plot.endpoint.level().dimension().location().toString());
-            result.add("drive", MinecraftAutomationBridge.positionJson(plot.endpoint.position()));
+            result.add("meNode", MinecraftAutomationBridge.positionJson(plot.endpoint.position()));
             if (plot.endpoint.side() != null) {
                 result.addProperty("driveSide", plot.endpoint.side().getName());
             }

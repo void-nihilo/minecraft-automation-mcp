@@ -129,23 +129,25 @@ final class GtMultiblockOperations {
         var storage = grid.getStorageService().getInventory();
         var actor = MeOperations.playerAction(endpoint.level());
         var materials = materialCounts(shape);
-        Map<AEItemKey, Long> balances = new LinkedHashMap<>();
         for (var entry : materials.entrySet()) {
             AEItemKey key = entry.getKey();
             int amount = entry.getValue();
-            balances.put(key, MeOperations.count(storage, key));
             if (MeOperations.mutateMe(grid, storage, actor, key, amount, false, Actionable.SIMULATE) != amount) {
                 throw new BridgeError("missing_material", "ME cannot supply the full quantity of " + key.getId());
             }
         }
 
+        Map<AEItemKey, Long> withdrawn = new LinkedHashMap<>();
         List<BlockPos> placed = new ArrayList<>();
         try {
             for (var entry : materials.entrySet()) {
                 var key = entry.getKey();
                 int amount = entry.getValue();
-                if (MeOperations.mutateMe(grid, storage, actor, key, amount, false, Actionable.MODULATE) != amount
-                        || MeOperations.count(storage, key) != balances.get(key) - amount) {
+                long taken = MeOperations.mutateMe(grid, storage, actor, key, amount, false, Actionable.MODULATE);
+                if (taken > 0) {
+                    withdrawn.merge(key, taken, Long::sum);
+                }
+                if (taken != amount) {
                     throw new BridgeError("material_withdrawal_failed", "ME did not supply " + key.getId());
                 }
             }
@@ -180,8 +182,8 @@ final class GtMultiblockOperations {
                         throw new IllegalStateException("Could not restore GT multiblock site " + at);
                     }
                 }
-                for (var entry : balances.entrySet()) {
-                    MeOperations.restoreMe(storage, actor, entry.getKey(), entry.getValue());
+                for (var entry : withdrawn.entrySet()) {
+                    MeOperations.returnToMe(storage, actor, entry.getKey(), entry.getValue());
                 }
             } catch (RuntimeException rollback) {
                 failure.addSuppressed(rollback);

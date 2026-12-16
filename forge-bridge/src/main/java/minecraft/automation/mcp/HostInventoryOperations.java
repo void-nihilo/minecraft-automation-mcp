@@ -9,13 +9,16 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
+import net.minecraftforge.fml.ModList;
 import net.minecraftforge.registries.ForgeRegistries;
 
 final class HostInventoryOperations {
     private HostInventoryOperations() {}
 
     static JsonObject contents(MinecraftServer server) {
-        Inventory inventory = host(server).getInventory();
+        ServerPlayer player = host(server);
+        Inventory inventory = player.getInventory();
+        boolean ae2Loaded = ModList.get().isLoaded("ae2");
         JsonArray items = new JsonArray();
         for (int slot = 0; slot < Inventory.INVENTORY_SIZE; slot++) {
             ItemStack stack = inventory.getItem(slot);
@@ -25,6 +28,12 @@ final class HostInventoryOperations {
                 item.addProperty("item", ForgeRegistries.ITEMS.getKey(stack.getItem()).toString());
                 item.addProperty("count", stack.getCount());
                 item.addProperty("stackToken", ItemHandlerOperations.stackToken(stack));
+                if (ae2Loaded) {
+                    JsonObject pattern = MeCraftingOperations.patternSummary(player.serverLevel(), stack);
+                    if (pattern != null) {
+                        item.add("pattern", pattern);
+                    }
+                }
                 items.add(item);
             }
         }
@@ -48,7 +57,8 @@ final class HostInventoryOperations {
         int moved;
         if (toMe) {
             key = AEItemKey.of(source);
-            if (key == null || !key.getId().equals(item) || !ItemHandlerOperations.stackToken(source).equals(token)) {
+            if (key == null || !key.getId().equals(item)
+                    || (token != null && !ItemHandlerOperations.stackToken(source).equals(token))) {
                 throw new BridgeError("source_changed", "The host inventory slot no longer matches the requested stack");
             }
             if (source.getCount() < amount || !ItemStack.isSameItemSameTags(source, key.toStack())) {

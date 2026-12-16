@@ -164,7 +164,7 @@ final class ItemHandlerOperations {
             throw new BridgeError("invalid_transfer", "Specify a positive transfer amount");
         }
         ItemStack before = handler.getStackInSlot(slot).copy();
-        if (before.isEmpty() || !stackToken(before).equals(token)) {
+        if (before.isEmpty() || (token != null && !stackToken(before).equals(token))) {
             throw new BridgeError("source_changed", "Source stack no longer matches the inventory read");
         }
         if (before.getCount() < amount) {

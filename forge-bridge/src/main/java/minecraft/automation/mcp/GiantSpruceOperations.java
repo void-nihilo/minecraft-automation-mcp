@@ -1,9 +1,7 @@
 package minecraft.automation.mcp;
 
 import appeng.api.config.Actionable;
-import appeng.api.networking.GridHelper;
 import appeng.api.stacks.AEItemKey;
-import com.google.common.hash.Hashing;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import minecraft.automation.mcp.MinecraftAutomationBridge.BridgeError;
@@ -20,9 +18,7 @@ import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
-import net.minecraftforge.fml.ModList;
 
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -38,77 +34,7 @@ final class GiantSpruceOperations {
 
     private GiantSpruceOperations() {}
 
-    static JsonObject find(ServerLevel level, BlockPos center, int radius) {
-        if (radius < 1 || radius > 48) {
-            throw new IllegalArgumentException("Radius must be from 1 to 48");
-        }
-        JsonArray trees = new JsonArray();
-        JsonArray drives = new JsonArray();
-        JsonArray nodes = new JsonArray();
-        boolean ae2Loaded = ModList.get().isLoaded("ae2");
-        BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
-        int bottom = Math.max(level.getMinBuildHeight() + 1, center.getY() - 40);
-        int top = Math.min(level.getMaxBuildHeight() - 2, center.getY() + 40);
-        for (int x = center.getX() - radius; x <= center.getX() + radius; x++) {
-            for (int z = center.getZ() - radius; z <= center.getZ() + radius; z++) {
-                if (!level.hasChunkAt(at.set(x, bottom, z))) {
-                    continue;
-                }
-                for (int y = bottom; y <= top; y++) {
-                    at.set(x, y, z);
-                    BlockState block = level.getBlockState(at);
-                    if (ae2Loaded && nodes.size() < 64 && block.hasBlockEntity() && GridHelper.getNodeHost(level, at) != null) {
-                        addMeLocations(level, at, drives, nodes);
-                    }
-                    if (block.is(Blocks.SPRUCE_LOG) && trees.size() < 64
-                            && level.hasChunkAt(at.south().east()) && level.hasChunkAt(at.east())
-                            && level.hasChunkAt(at.south()) && hasBase(level, at)) {
-                        trees.add(MinecraftAutomationBridge.positionJson(at));
-                    }
-                }
-            }
-        }
-        JsonObject result = new JsonObject();
-        result.addProperty("dimension", level.dimension().location().toString());
-        result.add("spruceRoots", trees);
-        result.add("meDrives", drives);
-        result.add("meNodes", nodes);
-        return result;
-    }
-
-    private static void addMeLocations(ServerLevel level, BlockPos position, JsonArray legacy, JsonArray nodes) {
-        try {
-            new MeOperations.Endpoint(level, position, null).grid();
-            legacy.add(MinecraftAutomationBridge.positionJson(position));
-            nodes.add(meLocation(level, position));
-        } catch (BridgeError error) {
-            if (!error.code().equals("ambiguous_me_node")) {
-                return;
-            }
-            for (Direction side : Direction.values()) {
-                if (nodes.size() == 64) {
-                    break;
-                }
-                try {
-                    new MeOperations.Endpoint(level, position, side).grid();
-                    JsonObject node = meLocation(level, position);
-                    node.addProperty("side", side.getName());
-                    nodes.add(node);
-                } catch (BridgeError unavailable) {
-                    // This face does not have an active network.
-                }
-            }
-        }
-    }
-
-    private static JsonObject meLocation(ServerLevel level, BlockPos position) {
-        JsonObject result = new JsonObject();
-        result.addProperty("dimension", level.dimension().location().toString());
-        result.add("position", MinecraftAutomationBridge.positionJson(position));
-        return result;
-    }
-
-    static JsonObject run(ServerLevel level, BlockPos root, MeOperations.Endpoint endpoint, String expectedPlan) {
+    static JsonObject run(ServerLevel level, BlockPos root, MeOperations.Endpoint endpoint, boolean harvest) {
         List<BlockPos> base = base(root);
         Map<BlockPos, BlockState> logs = inspectTree(level, root, base);
         var grid = endpoint.grid();
@@ -123,22 +49,9 @@ final class GiantSpruceOperations {
         int fromLeaves = base.size() - fromMe;
         Map<BlockPos, BlockState> leaves = nearbyLeaves(level, logs);
 
-        StringBuilder signature = new StringBuilder(level.dimension().location() + "|" + endpoint.level().dimension().location()
-                + "|" + endpoint.position() + "|" + endpoint.side() + "|" + woodBefore + "|" + saplingsBefore);
-        for (var entry : logs.entrySet()) {
-            signature.append('|').append(entry.getKey()).append('=').append(entry.getValue());
-        }
-        for (BlockPos at : base) {
-            signature.append('|').append(level.getBlockState(at.below()));
-        }
-        for (var entry : leaves.entrySet()) {
-            signature.append('|').append(entry.getKey()).append('=').append(entry.getValue());
-        }
-        String plan = Hashing.sha256().hashString(signature, StandardCharsets.UTF_8).toString();
-
         JsonObject result = new JsonObject();
         result.add("root", MinecraftAutomationBridge.positionJson(root));
-        result.add("drive", MinecraftAutomationBridge.positionJson(endpoint.position()));
+        result.add("meNode", MinecraftAutomationBridge.positionJson(endpoint.position()));
         result.addProperty("logs", count);
         result.addProperty("meLogsBefore", woodBefore);
         result.addProperty("meSaplingsBefore", saplingsBefore);
@@ -153,12 +66,8 @@ final class GiantSpruceOperations {
                 && (fromMe == 0 || MeOperations.mutateMe(grid, storage, actor, saplings, fromMe, false, Actionable.SIMULATE) == fromMe)
                 && MeOperations.mutateMe(grid, storage, actor, wood, count, true, Actionable.SIMULATE) == count;
         result.addProperty("ready", ready);
-        if (expectedPlan == null) {
-            result.addProperty("plan", plan);
+        if (!harvest) {
             return result;
-        }
-        if (!expectedPlan.equals(plan)) {
-            throw new BridgeError("spruce_plan_changed", "Inspect the tree and ME inventory again");
         }
         if (!ready) {
             throw new BridgeError("spruce_me_unavailable", "The tree or ME must supply four saplings and ME must accept all logs");
@@ -175,23 +84,23 @@ final class GiantSpruceOperations {
             drops.put(saplings, droppedSaplings - reusedSaplings);
         }
         drops.merge(wood, count, Math::addExact);
-        Map<AEItemKey, Long> balances = new LinkedHashMap<>();
-        balances.put(saplings, saplingsBefore);
         for (var drop : drops.entrySet()) {
             AEItemKey key = drop.getKey();
             int amount = drop.getValue();
-            balances.putIfAbsent(key, MeOperations.count(storage, key));
             if (amount > 0 && MeOperations.mutateMe(grid, storage, actor, key, amount, true, Actionable.SIMULATE) != amount) {
                 throw new BridgeError("spruce_me_unavailable", "ME cannot accept all drops for " + key.getId());
             }
         }
         Map<BlockPos, BlockState> changed = new LinkedHashMap<>();
+        long saplingsTaken = 0;
+        Map<AEItemKey, Long> dropsInserted = new LinkedHashMap<>();
         var ordered = logs.keySet().stream().sorted(Comparator.comparingInt((BlockPos pos) -> pos.getY()).reversed()).toList();
         try {
-            if (saplingsToExtract > 0 && (MeOperations.mutateMe(grid, storage, actor, saplings, saplingsToExtract, false,
-                    Actionable.MODULATE) != saplingsToExtract || !MeOperations.matchesWithdrawal(saplingsBefore,
-                    saplingsToExtract, MeOperations.count(storage, saplings)))) {
-                throw new BridgeError("spruce_me_unavailable", "ME did not supply the planned spruce saplings");
+            if (saplingsToExtract > 0) {
+                saplingsTaken = MeOperations.mutateMe(grid, storage, actor, saplings, saplingsToExtract, false, Actionable.MODULATE);
+                if (saplingsTaken != saplingsToExtract) {
+                    throw new BridgeError("spruce_me_unavailable", "ME did not supply the planned spruce saplings");
+                }
             }
             for (var leaf : leaves.entrySet()) {
                 replace(level, leaf.getKey(), leaf.getValue(), Blocks.AIR.defaultBlockState(), changed);
@@ -206,11 +115,12 @@ final class GiantSpruceOperations {
                     continue;
                 }
                 AEItemKey key = drop.getKey();
-                long before = MeOperations.count(storage, key);
-                long expected = before > Long.MAX_VALUE - amount ? Long.MAX_VALUE : before + amount;
-                if (MeOperations.mutateMe(grid, storage, actor, key, amount, true, Actionable.MODULATE) != amount
-                        || MeOperations.count(storage, key) != expected) {
-                    throw new BridgeError("spruce_me_unavailable", "ME did not retain all drops for " + key.getId());
+                long accepted = MeOperations.mutateMe(grid, storage, actor, key, amount, true, Actionable.MODULATE);
+                if (accepted > 0) {
+                    dropsInserted.merge(key, accepted, Long::sum);
+                }
+                if (accepted != amount) {
+                    throw new BridgeError("spruce_me_unavailable", "ME did not accept all drops for " + key.getId());
                 }
             }
         } catch (RuntimeException failure) {
@@ -227,9 +137,10 @@ final class GiantSpruceOperations {
                 }
             }
             try {
-                for (var balance : balances.entrySet()) {
-                    MeOperations.restoreMe(storage, actor, balance.getKey(), balance.getValue());
+                for (var inserted : dropsInserted.entrySet()) {
+                    MeOperations.takeBackFromMe(storage, actor, inserted.getKey(), inserted.getValue());
                 }
+                MeOperations.returnToMe(storage, actor, saplings, saplingsTaken);
             } catch (RuntimeException rollbackError) {
                 failure.addSuppressed(rollbackError);
             }
@@ -277,18 +188,22 @@ final class GiantSpruceOperations {
         var dirt = AEItemKey.of(Items.DIRT);
         var saplings = AEItemKey.of(Items.SPRUCE_SAPLING);
         int count = positions.size();
-        long dirtBefore = MeOperations.count(storage, dirt);
-        long saplingsBefore = MeOperations.count(storage, saplings);
         if (MeOperations.mutateMe(grid, storage, actor, dirt, count, false, Actionable.SIMULATE) != count
                 || MeOperations.mutateMe(grid, storage, actor, saplings, count, false, Actionable.SIMULATE) != count) {
             throw new BridgeError("spruce_materials_missing", "ME needs four dirt and four spruce saplings");
         }
 
         Map<BlockPos, BlockState> changed = new LinkedHashMap<>();
+        long dirtTaken = 0;
+        long saplingsTaken = 0;
         try {
-            if (MeOperations.mutateMe(grid, storage, actor, dirt, count, false, Actionable.MODULATE) != count
-                    || MeOperations.mutateMe(grid, storage, actor, saplings, count, false, Actionable.MODULATE) != count) {
-                throw new BridgeError("spruce_materials_changed", "ME did not supply the reserved dirt and saplings");
+            dirtTaken = MeOperations.mutateMe(grid, storage, actor, dirt, count, false, Actionable.MODULATE);
+            if (dirtTaken != count) {
+                throw new BridgeError("spruce_materials_changed", "ME did not supply the reserved dirt");
+            }
+            saplingsTaken = MeOperations.mutateMe(grid, storage, actor, saplings, count, false, Actionable.MODULATE);
+            if (saplingsTaken != count) {
+                throw new BridgeError("spruce_materials_changed", "ME did not supply the reserved saplings");
             }
             for (BlockPos at : positions) {
                 BlockPos soil = at.below();
@@ -309,8 +224,8 @@ final class GiantSpruceOperations {
                 }
             }
             try {
-                MeOperations.restoreMe(storage, actor, dirt, dirtBefore);
-                MeOperations.restoreMe(storage, actor, saplings, saplingsBefore);
+                MeOperations.returnToMe(storage, actor, dirt, dirtTaken);
+                MeOperations.returnToMe(storage, actor, saplings, saplingsTaken);
             } catch (RuntimeException rollbackError) {
                 failure.addSuppressed(rollbackError);
             }

@@ -5,6 +5,7 @@ import appeng.api.networking.GridHelper;
 import appeng.api.networking.IGrid;
 import appeng.api.networking.IGridNode;
 import appeng.api.networking.security.IActionSource;
+import appeng.api.stacks.AEFluidKey;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
@@ -16,14 +17,18 @@ import com.google.gson.JsonObject;
 import minecraft.automation.mcp.MinecraftAutomationBridge.BridgeError;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.items.IItemHandler;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.IntConsumer;
 
 final class MeOperations {
@@ -59,6 +64,10 @@ final class MeOperations {
                         variant.addProperty("damage", stack.getDamageValue());
                         variant.addProperty("maxDamage", stack.getMaxDamage());
                     }
+                    JsonObject pattern = MeCraftingOperations.patternSummary(endpoint.level(), stack);
+                    if (pattern != null) {
+                        variant.add("pattern", pattern);
+                    }
                 }
                 result.getAsJsonArray("variants").add(variant);
                 result.addProperty("total", result.get("total").getAsLong() + count);
@@ -67,6 +76,109 @@ final class MeOperations {
         JsonArray result = new JsonArray();
         byId.values().forEach(result::add);
         return result;
+    }
+
+    static JsonObject listStorage(Endpoint endpoint, Class<? extends AEKey> typeFilter,
+                                  String query, String sortBy, int offset, int limit) {
+        IGrid grid = endpoint.grid();
+        String needle = query == null || query.isBlank() ? null : query.trim().toLowerCase(Locale.ROOT);
+        record Entry(AEKey key, long count) {}
+
+        int totalEntries = 0;
+        List<Entry> matched = new ArrayList<>();
+        for (var stack : grid.getStorageService().getInventory().getAvailableStacks()) {
+            long count = stack.getLongValue();
+            if (count <= 0) {
+                continue;
+            }
+            AEKey key = stack.getKey();
+            if (typeFilter != null && !typeFilter.isInstance(key)) {
+                continue;
+            }
+            totalEntries++;
+            if (needle != null && !matchesStorageQuery(key, needle)) {
+                continue;
+            }
+            matched.add(new Entry(key, count));
+        }
+
+        if ("id".equalsIgnoreCase(sortBy)) {
+            matched.sort(Comparator.comparing((Entry e) -> e.key.getId().toString())
+                    .thenComparing(e -> e.key.getType().getId().toString())
+                    .thenComparing(e -> meToken(e.key)));
+        } else {
+            matched.sort(Comparator.comparingLong((Entry e) -> e.count).reversed()
+                    .thenComparing(e -> e.key.getId().toString())
+                    .thenComparing(e -> meToken(e.key)));
+        }
+
+        int safeOffset = Math.max(0, offset);
+        int safeLimit = limit <= 0 ? 100 : Math.min(limit, 500);
+        int end = Math.min(matched.size(), safeOffset + safeLimit);
+        JsonArray entries = new JsonArray();
+        for (int i = safeOffset; i < end; i++) {
+            Entry e = matched.get(i);
+            JsonObject row = new JsonObject();
+            AEKey key = e.key;
+            String id = key.getId().toString();
+            row.addProperty("id", id);
+            row.addProperty("keyType", key.getType().getId().toString());
+            if (key instanceof AEItemKey itemKey) {
+                row.addProperty("kind", "item");
+                row.addProperty("item", id);
+                ItemStack stack = itemKey.toStack();
+                if (itemKey.hasTag() && itemKey.getTag() != null) {
+                    row.addProperty("nbt", itemKey.getTag().toString());
+                }
+                if (stack.getMaxDamage() > 0) {
+                    row.addProperty("damage", stack.getDamageValue());
+                    row.addProperty("maxDamage", stack.getMaxDamage());
+                }
+                JsonObject pattern = MeCraftingOperations.patternSummary(endpoint.level(), stack);
+                if (pattern != null) {
+                    row.add("pattern", pattern);
+                }
+            } else if (key instanceof AEFluidKey fluidKey) {
+                row.addProperty("kind", "fluid");
+                row.addProperty("fluid", id);
+                if (fluidKey.hasTag() && fluidKey.getTag() != null) {
+                    row.addProperty("nbt", fluidKey.getTag().toString());
+                }
+            } else {
+                row.addProperty("kind", key.getType().getId().toString());
+            }
+            row.addProperty("count", e.count);
+            row.addProperty("meToken", meToken(key));
+            entries.add(row);
+        }
+
+        JsonObject result = new JsonObject();
+        result.addProperty("totalEntries", totalEntries);
+        result.addProperty("matchedEntries", matched.size());
+        result.addProperty("offset", safeOffset);
+        result.addProperty("limit", safeLimit);
+        result.addProperty("truncated", end < matched.size());
+        result.add("entries", entries);
+        return result;
+    }
+
+    private static boolean matchesStorageQuery(AEKey key, String lowerNeedle) {
+        if (key.getId().toString().toLowerCase(Locale.ROOT).contains(lowerNeedle)) {
+            return true;
+        }
+        Component display = key.getDisplayName();
+        if (display != null && display.getString().toLowerCase(Locale.ROOT).contains(lowerNeedle)) {
+            return true;
+        }
+        if (key instanceof AEItemKey itemKey && itemKey.hasTag() && itemKey.getTag() != null
+                && itemKey.getTag().toString().toLowerCase(Locale.ROOT).contains(lowerNeedle)) {
+            return true;
+        }
+        if (key instanceof AEFluidKey fluidKey && fluidKey.hasTag() && fluidKey.getTag() != null
+                && fluidKey.getTag().toString().toLowerCase(Locale.ROOT).contains(lowerNeedle)) {
+            return true;
+        }
+        return false;
     }
 
     static JsonObject transfer(IItemHandler handler, Endpoint endpoint, boolean toMe, ResourceLocation itemId,
@@ -161,25 +273,26 @@ final class MeOperations {
     static long withdraw(IGrid grid, MEStorage storage, IActionSource actor, AEKey key, int amount,
                          long before, Runnable putTarget, Runnable restoreTarget) {
         requireWithdrawal(grid, storage, actor, key, amount);
-        long after;
+        long extracted = 0;
         try {
-            long extracted = mutateMe(grid, storage, actor, key, amount, false, Actionable.MODULATE);
-            after = count(storage, key);
-            if (extracted != amount || !matchesWithdrawal(before, amount, after)) {
-                throw new BridgeError("me_transfer_refused", "ME did not retain the planned balance");
+            extracted = mutateMe(grid, storage, actor, key, amount, false, Actionable.MODULATE);
+            if (extracted != amount) {
+                throw new BridgeError("me_transfer_refused", "ME did not extract the full requested amount");
             }
             putTarget.run();
         } catch (RuntimeException failure) {
             try {
                 restoreTarget.run();
-                restoreMe(storage, actor, key, before);
+                if (extracted > 0) {
+                    storage.insert(key, extracted, Actionable.MODULATE, actor);
+                }
             } catch (RuntimeException rollback) {
                 failure.addSuppressed(rollback);
                 throw new IllegalStateException("ME withdrawal rollback did not finish", failure);
             }
             throw failure;
         }
-        return after;
+        return count(storage, key);
     }
 
     static boolean matchesWithdrawal(long before, int amount, long after) {
@@ -203,29 +316,55 @@ final class MeOperations {
     }
 
     static <K extends AEKey> K resolveMeStack(KeyCounter stacks, Class<K> type, ResourceLocation id, String token) {
+        K single = null;
+        int matches = 0;
         for (var entry : stacks) {
+            if (entry.getLongValue() <= 0) {
+                continue;
+            }
             AEKey key = entry.getKey();
-            if (type.isInstance(key) && key.getId().equals(id)
-                    && meToken(key, entry.getLongValue()).equals(token)) {
-                return type.cast(key);
+            if (!type.isInstance(key) || !key.getId().equals(id)) {
+                continue;
+            }
+            if (token != null) {
+                if (meToken(key).equals(token)) {
+                    return type.cast(key);
+                }
+            } else {
+                single = type.cast(key);
+                matches++;
             }
         }
-        throw new BridgeError("source_changed", "ME stack no longer matches the inventory read");
+        if (token != null) {
+            throw new BridgeError("source_changed", "ME does not contain a variant matching the requested token");
+        }
+        if (matches == 1) {
+            return single;
+        }
+        if (matches == 0) {
+            throw new BridgeError("insufficient_items", "ME does not contain " + id);
+        }
+        throw new BridgeError("ambiguous_me_item",
+                "Multiple variants of " + id + " exist in ME; supply meToken/expectedSourceToken to select one");
+    }
+
+    static String meToken(AEKey key) {
+        return Hashing.sha256().hashString(key.toTag().toString(), StandardCharsets.UTF_8).toString();
     }
 
     static String meToken(AEKey key, long count) {
-        return Hashing.sha256().hashString(key.toTag() + ":" + count, StandardCharsets.UTF_8).toString();
+        return meToken(key);
     }
 
-    static void restoreMe(MEStorage storage, IActionSource actor, AEKey key, long before) {
-        long delta = count(storage, key) - before;
-        if (delta > 0) {
-            storage.extract(key, delta, Actionable.MODULATE, actor);
-        } else if (delta < 0) {
-            storage.insert(key, -delta, Actionable.MODULATE, actor);
+    static void returnToMe(MEStorage storage, IActionSource actor, AEKey key, long amount) {
+        if (amount > 0) {
+            storage.insert(key, amount, Actionable.MODULATE, actor);
         }
-        if (count(storage, key) != before) {
-            throw new IllegalStateException("ME did not restore its original item count");
+    }
+
+    static void takeBackFromMe(MEStorage storage, IActionSource actor, AEKey key, long amount) {
+        if (amount > 0) {
+            storage.extract(key, amount, Actionable.MODULATE, actor);
         }
     }
 

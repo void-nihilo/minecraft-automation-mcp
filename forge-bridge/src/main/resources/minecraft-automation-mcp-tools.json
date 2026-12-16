@@ -38,6 +38,29 @@
       }
     },
     {
+      "name": "reload",
+      "description": "Reload current singleplayer server data packs, recipes and KubeJS server scripts. Waits up to 60 seconds. Check get_game_status.lastReload after timeout. Does not reload mods or startup scripts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instanceId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
       "name": "get_block",
       "description": "Read a block and its properties at a loaded coordinate in the given dimension.",
       "inputSchema": {
@@ -98,10 +121,6 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "expectedWorldFolder": {
-            "type": "string",
-            "minLength": 1
-          },
           "enabled": {
             "type": "boolean"
           },
@@ -112,7 +131,6 @@
           }
         },
         "required": [
-          "expectedWorldFolder",
           "enabled"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
@@ -132,10 +150,6 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "expectedWorldFolder": {
-            "type": "string",
-            "minLength": 1
-          },
           "minChunkX": {
             "type": "integer",
             "minimum": -2147483648,
@@ -163,7 +177,6 @@
           }
         },
         "required": [
-          "expectedWorldFolder",
           "minChunkX",
           "maxChunkX",
           "minChunkZ",
@@ -182,7 +195,7 @@
     },
     {
       "name": "place_block_from_me",
-      "description": "Place one untagged block item from ME into loaded empty space above solid floor, with no living entity in the target. Does not place covers.",
+      "description": "Withdraw one BlockItem from ME and place it at a loaded air position (supports blocks with NBT and does not require GTCEu or a solid floor). Optional expectedSourceToken selects a specific NBT variant when multiple exist in ME.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -215,7 +228,7 @@
               "z"
             ]
           },
-          "drive": {
+          "meNode": {
             "type": "object",
             "properties": {
               "dimension": {
@@ -264,10 +277,6 @@
               "position"
             ]
           },
-          "expectedWorldFolder": {
-            "type": "string",
-            "minLength": 1
-          },
           "item": {
             "type": "string",
             "minLength": 1
@@ -285,10 +294,8 @@
         "required": [
           "dimension",
           "position",
-          "drive",
-          "expectedWorldFolder",
-          "item",
-          "expectedSourceToken"
+          "meNode",
+          "item"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
@@ -302,7 +309,7 @@
     },
     {
       "name": "remove_block",
-      "description": "Break one loaded block in the specified save only if its registered block ID matches. Uses normal drops and refuses block entities, fluids, and unbreakable blocks.",
+      "description": "Break one loaded block in the specified save only if its registered block ID matches. Uses normal drops, supports blocks with block entities, and refuses fluids and unbreakable blocks.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -335,10 +342,6 @@
               "z"
             ]
           },
-          "expectedWorldFolder": {
-            "type": "string",
-            "minLength": 1
-          },
           "expectedBlock": {
             "type": "string",
             "minLength": 1
@@ -352,7 +355,6 @@
         "required": [
           "dimension",
           "position",
-          "expectedWorldFolder",
           "expectedBlock"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
@@ -372,10 +374,6 @@
         "type": "object",
         "properties": {
           "dimension": {
-            "type": "string",
-            "minLength": 1
-          },
-          "expectedWorldFolder": {
             "type": "string",
             "minLength": 1
           },
@@ -411,7 +409,6 @@
         },
         "required": [
           "dimension",
-          "expectedWorldFolder",
           "chunks"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
@@ -838,8 +835,105 @@
       }
     },
     {
+      "name": "list_me_storage",
+      "description": "List or search all stored items and fluids directly from the AE2 ME network storage, with optional kind filter (all/item/fluid), keyword query, sorting, and pagination.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "z": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ]
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "down",
+              "up",
+              "north",
+              "south",
+              "west",
+              "east"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "all",
+              "item",
+              "fluid"
+            ]
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sortBy": {
+            "type": "string",
+            "enum": [
+              "count",
+              "id"
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "instanceId": {
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        },
+        "required": [
+          "dimension",
+          "position"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
       "name": "get_me_item",
-      "description": "Read the count and variant tokens for one item in an active AE2 network, using an AE2 node as the location.",
+      "description": "Read ME item storage directly from AE2. Supply item for an exact ID lookup, or omit item and use optional query/sortBy/offset/limit to search or list all stored items.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -887,6 +981,27 @@
             "type": "string",
             "minLength": 1
           },
+          "query": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sortBy": {
+            "type": "string",
+            "enum": [
+              "count",
+              "id"
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
           "instanceId": {
             "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
             "type": "string",
@@ -895,8 +1010,7 @@
         },
         "required": [
           "dimension",
-          "position",
-          "item"
+          "position"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
@@ -963,56 +1077,7 @@
               "position"
             ]
           },
-          "chest": {
-            "type": "object",
-            "properties": {
-              "dimension": {
-                "type": "string",
-                "minLength": 1
-              },
-              "position": {
-                "type": "object",
-                "properties": {
-                  "x": {
-                    "type": "integer",
-                    "minimum": -2147483648,
-                    "maximum": 2147483647
-                  },
-                  "y": {
-                    "type": "integer",
-                    "minimum": -2147483648,
-                    "maximum": 2147483647
-                  },
-                  "z": {
-                    "type": "integer",
-                    "minimum": -2147483648,
-                    "maximum": 2147483647
-                  }
-                },
-                "required": [
-                  "x",
-                  "y",
-                  "z"
-                ]
-              },
-              "side": {
-                "type": "string",
-                "enum": [
-                  "down",
-                  "up",
-                  "north",
-                  "south",
-                  "west",
-                  "east"
-                ]
-              }
-            },
-            "required": [
-              "dimension",
-              "position"
-            ]
-          },
-          "drive": {
+          "meNode": {
             "type": "object",
             "properties": {
               "dimension": {
@@ -1098,11 +1163,11 @@
           }
         },
         "required": [
-          "drive",
+          "container",
+          "meNode",
           "direction",
           "item",
-          "amount",
-          "expectedSourceToken"
+          "amount"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
@@ -1120,7 +1185,7 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "drive": {
+          "meNode": {
             "type": "object",
             "properties": {
               "dimension": {
@@ -1254,11 +1319,11 @@
     },
     {
       "name": "transfer_me_machine_batch",
-      "description": "Run ordered ME item transfers to or from Forge item slots at specified positions and sides. Use fresh source tokens from get_me_machine_snapshot. Returns actual moved amounts and per-step errors.",
+      "description": "Batch transfer items and/or fluids between ME and machines/containers/tanks in order. Optional requestId enables idempotent retry receipts.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "drive": {
+          "meNode": {
             "type": "object",
             "properties": {
               "dimension": {
@@ -1307,10 +1372,6 @@
               "position"
             ]
           },
-          "expectedWorldFolder": {
-            "type": "string",
-            "minLength": 1
-          },
           "requestId": {
             "description": "Use a new UUID for each batch. Keep it and all arguments unchanged to retrieve the same receipt after a timeout.",
             "type": "string",
@@ -1318,97 +1379,183 @@
           },
           "transfers": {
             "minItems": 1,
-            "maxItems": 32,
             "type": "array",
             "items": {
-              "type": "object",
-              "properties": {
-                "machine": {
+              "anyOf": [
+                {
                   "type": "object",
                   "properties": {
-                    "dimension": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "position": {
+                    "machine": {
                       "type": "object",
                       "properties": {
-                        "x": {
-                          "type": "integer",
-                          "minimum": -2147483648,
-                          "maximum": 2147483647
+                        "dimension": {
+                          "type": "string",
+                          "minLength": 1
                         },
-                        "y": {
-                          "type": "integer",
-                          "minimum": -2147483648,
-                          "maximum": 2147483647
+                        "position": {
+                          "type": "object",
+                          "properties": {
+                            "x": {
+                              "type": "integer",
+                              "minimum": -2147483648,
+                              "maximum": 2147483647
+                            },
+                            "y": {
+                              "type": "integer",
+                              "minimum": -2147483648,
+                              "maximum": 2147483647
+                            },
+                            "z": {
+                              "type": "integer",
+                              "minimum": -2147483648,
+                              "maximum": 2147483647
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y",
+                            "z"
+                          ]
                         },
-                        "z": {
-                          "type": "integer",
-                          "minimum": -2147483648,
-                          "maximum": 2147483647
+                        "side": {
+                          "type": "string",
+                          "enum": [
+                            "down",
+                            "up",
+                            "north",
+                            "south",
+                            "west",
+                            "east"
+                          ]
+                        },
+                        "kind": {
+                          "description": "Legacy label. Forge determines item access.",
+                          "type": "string"
                         }
                       },
                       "required": [
-                        "x",
-                        "y",
-                        "z"
+                        "dimension",
+                        "position"
                       ]
                     },
-                    "side": {
+                    "direction": {
                       "type": "string",
                       "enum": [
-                        "down",
-                        "up",
-                        "north",
-                        "south",
-                        "west",
-                        "east"
+                        "to_machine",
+                        "from_machine"
                       ]
                     },
-                    "kind": {
-                      "description": "Legacy label. Forge determines item access.",
-                      "type": "string"
+                    "item": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "slot": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2147483647
+                    },
+                    "amount": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 2147483647
+                    },
+                    "expectedSourceToken": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
                     }
                   },
                   "required": [
-                    "dimension",
-                    "position"
+                    "machine",
+                    "direction",
+                    "item",
+                    "slot",
+                    "amount"
                   ]
                 },
-                "direction": {
-                  "type": "string",
-                  "enum": [
-                    "to_machine",
-                    "from_machine"
+                {
+                  "type": "object",
+                  "properties": {
+                    "machine": {
+                      "type": "object",
+                      "properties": {
+                        "dimension": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "position": {
+                          "type": "object",
+                          "properties": {
+                            "x": {
+                              "type": "integer",
+                              "minimum": -2147483648,
+                              "maximum": 2147483647
+                            },
+                            "y": {
+                              "type": "integer",
+                              "minimum": -2147483648,
+                              "maximum": 2147483647
+                            },
+                            "z": {
+                              "type": "integer",
+                              "minimum": -2147483648,
+                              "maximum": 2147483647
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y",
+                            "z"
+                          ]
+                        },
+                        "side": {
+                          "type": "string",
+                          "enum": [
+                            "down",
+                            "up",
+                            "north",
+                            "south",
+                            "west",
+                            "east"
+                          ]
+                        },
+                        "kind": {
+                          "description": "Legacy label. Forge determines item access.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "dimension",
+                        "position"
+                      ]
+                    },
+                    "direction": {
+                      "type": "string",
+                      "enum": [
+                        "to_machine",
+                        "from_machine"
+                      ]
+                    },
+                    "fluid": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "amount": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 2147483647
+                    },
+                    "expectedSourceToken": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    }
+                  },
+                  "required": [
+                    "machine",
+                    "direction",
+                    "fluid",
+                    "amount"
                   ]
-                },
-                "slot": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                "item": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "amount": {
-                  "type": "integer",
-                  "exclusiveMinimum": 0,
-                  "maximum": 2147483647
-                },
-                "expectedSourceToken": {
-                  "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
                 }
-              },
-              "required": [
-                "machine",
-                "direction",
-                "slot",
-                "item",
-                "amount",
-                "expectedSourceToken"
               ]
             }
           },
@@ -1419,9 +1566,7 @@
           }
         },
         "required": [
-          "drive",
-          "expectedWorldFolder",
-          "requestId",
+          "meNode",
           "transfers"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
@@ -1437,7 +1582,7 @@
     },
     {
       "name": "get_me_fluid",
-      "description": "Read a fluid's amount in an active AE2 network, located by an AE2 node, in mB.",
+      "description": "Read ME fluid storage directly from AE2. Supply fluid for an exact ID lookup, or omit fluid and use optional query/sortBy/offset/limit to search or list all stored fluids.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1485,6 +1630,27 @@
             "type": "string",
             "minLength": 1
           },
+          "query": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sortBy": {
+            "type": "string",
+            "enum": [
+              "count",
+              "id"
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
           "instanceId": {
             "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
             "type": "string",
@@ -1493,8 +1659,7 @@
         },
         "required": [
           "dimension",
-          "position",
-          "fluid"
+          "position"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
@@ -1561,7 +1726,7 @@
               "position"
             ]
           },
-          "drive": {
+          "meNode": {
             "type": "object",
             "properties": {
               "dimension": {
@@ -1638,11 +1803,10 @@
         },
         "required": [
           "tank",
-          "drive",
+          "meNode",
           "direction",
           "fluid",
-          "amount",
-          "expectedSourceToken"
+          "amount"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
@@ -1660,7 +1824,7 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "drive": {
+          "meNode": {
             "type": "object",
             "properties": {
               "dimension": {
@@ -1721,10 +1885,6 @@
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
           },
-          "expectedWorldFolder": {
-            "type": "string",
-            "minLength": 1
-          },
           "instanceId": {
             "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
             "type": "string",
@@ -1732,11 +1892,8 @@
           }
         },
         "required": [
-          "drive",
-          "fluid",
-          "expectedFluidToken",
-          "expectedBucketToken",
-          "expectedWorldFolder"
+          "meNode",
+          "fluid"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
@@ -1776,7 +1933,7 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "drive": {
+          "meNode": {
             "type": "object",
             "properties": {
               "dimension": {
@@ -1825,10 +1982,6 @@
               "position"
             ]
           },
-          "expectedWorldFolder": {
-            "type": "string",
-            "minLength": 1
-          },
           "slot": {
             "type": "integer",
             "minimum": 0,
@@ -1861,13 +2014,11 @@
           }
         },
         "required": [
-          "drive",
-          "expectedWorldFolder",
+          "meNode",
           "slot",
           "item",
           "amount",
-          "direction",
-          "expectedSourceToken"
+          "direction"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
@@ -2006,8 +2157,7 @@
                     }
                   },
                   "required": [
-                    "item",
-                    "expectedSourceToken"
+                    "item"
                   ]
                 },
                 {
@@ -2040,7 +2190,7 @@
     },
     {
       "name": "craft_batch_from_me",
-      "description": "Repeat one registered workbench recipe from ME storage without AE2 crafting automation. Use fresh variant tokens and nine row-major slots. Returns the completed crafts and stops at the first blocked craft.",
+      "description": "Repeatedly craft one workbench recipe using ingredients from ME and return results to ME. Optional requestId enables idempotent retry receipts.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2084,10 +2234,6 @@
               "east"
             ]
           },
-          "expectedWorldFolder": {
-            "type": "string",
-            "minLength": 1
-          },
           "requestId": {
             "description": "Use a new UUID for each batch. Keep it and all arguments unchanged to retrieve the same receipt after a timeout.",
             "type": "string",
@@ -2100,7 +2246,7 @@
           "repetitions": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 64
+            "maximum": 2147483647
           },
           "grid": {
             "minItems": 9,
@@ -2116,160 +2262,6 @@
                       "minLength": 1
                     },
                     "expectedSourceToken": {
-                      "type": "string",
-                      "pattern": "^[0-9a-f]{64}$"
-                    }
-                  },
-                  "required": [
-                    "item",
-                    "expectedSourceToken"
-                  ]
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "instanceId": {
-            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
-            "type": "string",
-            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
-          }
-        },
-        "required": [
-          "dimension",
-          "position",
-          "expectedWorldFolder",
-          "requestId",
-          "recipe",
-          "repetitions",
-          "grid"
-        ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
-      },
-      "annotations": {
-        "destructiveHint": true,
-        "idempotentHint": true,
-        "openWorldHint": false
-      },
-      "execution": {
-        "taskSupport": "forbidden"
-      }
-    },
-    {
-      "name": "encode_me_crafting_pattern",
-      "description": "Consume one blank pattern from ME and encode a workbench recipe into an empty slot of a same-network AE2 pattern container. Give nine row-major ingredient slots. Supply an ME token for ingredients with variant data.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "dimension": {
-            "type": "string",
-            "minLength": 1
-          },
-          "position": {
-            "type": "object",
-            "properties": {
-              "x": {
-                "type": "integer",
-                "minimum": -2147483648,
-                "maximum": 2147483647
-              },
-              "y": {
-                "type": "integer",
-                "minimum": -2147483648,
-                "maximum": 2147483647
-              },
-              "z": {
-                "type": "integer",
-                "minimum": -2147483648,
-                "maximum": 2147483647
-              }
-            },
-            "required": [
-              "x",
-              "y",
-              "z"
-            ]
-          },
-          "side": {
-            "type": "string",
-            "enum": [
-              "down",
-              "up",
-              "north",
-              "south",
-              "west",
-              "east"
-            ]
-          },
-          "provider": {
-            "type": "object",
-            "properties": {
-              "position": {
-                "type": "object",
-                "properties": {
-                  "x": {
-                    "type": "integer",
-                    "minimum": -2147483648,
-                    "maximum": 2147483647
-                  },
-                  "y": {
-                    "type": "integer",
-                    "minimum": -2147483648,
-                    "maximum": 2147483647
-                  },
-                  "z": {
-                    "type": "integer",
-                    "minimum": -2147483648,
-                    "maximum": 2147483647
-                  }
-                },
-                "required": [
-                  "x",
-                  "y",
-                  "z"
-                ]
-              },
-              "side": {
-                "type": "string",
-                "enum": [
-                  "down",
-                  "up",
-                  "north",
-                  "south",
-                  "west",
-                  "east"
-                ]
-              }
-            },
-            "required": [
-              "position"
-            ]
-          },
-          "slot": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "recipe": {
-            "type": "string",
-            "minLength": 1
-          },
-          "grid": {
-            "minItems": 9,
-            "maxItems": 9,
-            "type": "array",
-            "items": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "item": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "meToken": {
                       "type": "string",
                       "pattern": "^[0-9a-f]{64}$"
                     }
@@ -2293,9 +2285,8 @@
         "required": [
           "dimension",
           "position",
-          "provider",
-          "slot",
           "recipe",
+          "repetitions",
           "grid"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
@@ -2310,8 +2301,8 @@
       }
     },
     {
-      "name": "encode_me_processing_pattern",
-      "description": "Consume one blank pattern from ME and install an AE2 processing pattern in a same-network AE2 pattern container. Supply item inputs and expected outputs for a connected machine.",
+      "name": "get_me_pattern_provider",
+      "description": "Read an AE2 pattern container's pattern slots, source stack tokens, registration state, and decoded pattern summaries.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2355,9 +2346,226 @@
               "east"
             ]
           },
+          "instanceId": {
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        },
+        "required": [
+          "dimension",
+          "position"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "list_me_network_devices",
+      "description": "List all devices connected to the same AE2 ME network as the given node (including remote/wireless online nodes), deduplicated per device. Supports filtering by query, pattern containers only, online status, and pagination.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "z": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ]
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "down",
+              "up",
+              "north",
+              "south",
+              "west",
+              "east"
+            ]
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1
+          },
+          "onlyPatternContainers": {
+            "type": "boolean"
+          },
+          "onlineOnly": {
+            "type": "boolean"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "instanceId": {
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        },
+        "required": [
+          "dimension",
+          "position"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "list_me_network_patterns",
+      "description": "List all AE2 pattern containers (pattern providers, extended pattern providers, assembler matrix pattern cores, GT ME pattern buffers, etc.) and their decoded patterns across the same ME network, with full item and fluid inputs/outputs. Supports keyword filters and pagination.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "z": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ]
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "down",
+              "up",
+              "north",
+              "south",
+              "west",
+              "east"
+            ]
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1
+          },
+          "outputQuery": {
+            "type": "string",
+            "minLength": 1
+          },
+          "inputQuery": {
+            "type": "string",
+            "minLength": 1
+          },
+          "providerQuery": {
+            "type": "string",
+            "minLength": 1
+          },
+          "includeEmptyProviders": {
+            "type": "boolean"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "instanceId": {
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        },
+        "required": [
+          "dimension",
+          "position"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "edit_me_provider_patterns",
+      "description": "Directly add, replace, or delete patterns inside one or more AE2 pattern containers (pattern providers, extended pattern providers, GT ME pattern buffers, etc.) without consuming blank patterns or storing patterns in ME. Supports arbitrary batch size, processing/crafting/stonecutting/smithing patterns, items, fluids, and optional NBT.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
           "provider": {
             "type": "object",
             "properties": {
+              "dimension": {
+                "type": "string",
+                "minLength": 1
+              },
               "position": {
                 "type": "object",
                 "properties": {
@@ -2396,56 +2604,596 @@
               }
             },
             "required": [
+              "dimension",
               "position"
             ]
           },
-          "slot": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
+          "stopOnError": {
+            "type": "boolean"
           },
-          "inputs": {
-            "minItems": 1,
-            "maxItems": 9,
+          "operations": {
             "type": "array",
+            "minItems": 1,
             "items": {
               "type": "object",
               "properties": {
-                "item": {
+                "action": {
                   "type": "string",
-                  "minLength": 1
+                  "enum": [
+                    "add",
+                    "replace",
+                    "delete"
+                  ]
                 },
-                "amount": {
+                "provider": {
+                  "type": "object",
+                  "properties": {
+                    "dimension": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "position": {
+                      "type": "object",
+                      "properties": {
+                        "x": {
+                          "type": "integer",
+                          "minimum": -2147483648,
+                          "maximum": 2147483647
+                        },
+                        "y": {
+                          "type": "integer",
+                          "minimum": -2147483648,
+                          "maximum": 2147483647
+                        },
+                        "z": {
+                          "type": "integer",
+                          "minimum": -2147483648,
+                          "maximum": 2147483647
+                        }
+                      },
+                      "required": [
+                        "x",
+                        "y",
+                        "z"
+                      ]
+                    },
+                    "side": {
+                      "type": "string",
+                      "enum": [
+                        "down",
+                        "up",
+                        "north",
+                        "south",
+                        "west",
+                        "east"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "dimension",
+                    "position"
+                  ]
+                },
+                "slot": {
                   "type": "integer",
-                  "exclusiveMinimum": 0,
+                  "minimum": 0,
                   "maximum": 2147483647
                 },
-                "meToken": {
+                "expectedStackToken": {
                   "type": "string",
                   "pattern": "^[0-9a-f]{64}$"
+                },
+                "pattern": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "processing"
+                          ]
+                        },
+                        "inputs": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "item": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "amount": {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "nbt": {
+                                    "type": "string",
+                                    "minLength": 2
+                                  },
+                                  "meToken": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{64}$"
+                                  }
+                                },
+                                "required": [
+                                  "item",
+                                  "amount"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "fluid": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "amount": {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "nbt": {
+                                    "type": "string",
+                                    "minLength": 2
+                                  },
+                                  "meToken": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{64}$"
+                                  }
+                                },
+                                "required": [
+                                  "fluid",
+                                  "amount"
+                                ]
+                              }
+                            ]
+                          }
+                        },
+                        "outputs": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "item": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "amount": {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "nbt": {
+                                    "type": "string",
+                                    "minLength": 2
+                                  },
+                                  "meToken": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{64}$"
+                                  }
+                                },
+                                "required": [
+                                  "item",
+                                  "amount"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "fluid": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "amount": {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "nbt": {
+                                    "type": "string",
+                                    "minLength": 2
+                                  },
+                                  "meToken": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{64}$"
+                                  }
+                                },
+                                "required": [
+                                  "fluid",
+                                  "amount"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "inputs",
+                        "outputs"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "crafting"
+                          ]
+                        },
+                        "recipe": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "grid": {
+                          "type": "array",
+                          "minItems": 9,
+                          "maxItems": 9,
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "item": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "nbt": {
+                                    "type": "string",
+                                    "minLength": 2
+                                  },
+                                  "meToken": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{64}$"
+                                  }
+                                },
+                                "required": [
+                                  "item"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "allowSubstitutions": {
+                          "type": "boolean"
+                        },
+                        "allowFluidSubstitutions": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "recipe",
+                        "grid"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "stonecutting"
+                          ]
+                        },
+                        "recipe": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "input": {
+                          "type": "object",
+                          "properties": {
+                            "item": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "nbt": {
+                              "type": "string",
+                              "minLength": 2
+                            },
+                            "meToken": {
+                              "type": "string",
+                              "pattern": "^[0-9a-f]{64}$"
+                            }
+                          },
+                          "required": [
+                            "item"
+                          ]
+                        },
+                        "allowSubstitutions": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "recipe",
+                        "input"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "smithing"
+                          ]
+                        },
+                        "recipe": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "template": {
+                          "type": "object",
+                          "properties": {
+                            "item": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "nbt": {
+                              "type": "string",
+                              "minLength": 2
+                            },
+                            "meToken": {
+                              "type": "string",
+                              "pattern": "^[0-9a-f]{64}$"
+                            }
+                          },
+                          "required": [
+                            "item"
+                          ]
+                        },
+                        "base": {
+                          "type": "object",
+                          "properties": {
+                            "item": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "nbt": {
+                              "type": "string",
+                              "minLength": 2
+                            },
+                            "meToken": {
+                              "type": "string",
+                              "pattern": "^[0-9a-f]{64}$"
+                            }
+                          },
+                          "required": [
+                            "item"
+                          ]
+                        },
+                        "addition": {
+                          "type": "object",
+                          "properties": {
+                            "item": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "nbt": {
+                              "type": "string",
+                              "minLength": 2
+                            },
+                            "meToken": {
+                              "type": "string",
+                              "pattern": "^[0-9a-f]{64}$"
+                            }
+                          },
+                          "required": [
+                            "item"
+                          ]
+                        },
+                        "allowSubstitutions": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "recipe",
+                        "template",
+                        "base",
+                        "addition"
+                      ]
+                    }
+                  ]
                 }
               },
               "required": [
-                "item",
-                "amount"
+                "action"
               ]
             }
           },
-          "outputs": {
-            "minItems": 1,
-            "maxItems": 3,
+          "instanceId": {
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        },
+        "required": [
+          "operations"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_me_stocking_hatch",
+      "description": "Read an ME stocking input hatch/bus/dual hatch (such as gtceu:me_dual_hatch_stock_part_machine, gtceu:me_stocking_input_bus, gtceu:me_stocking_input_hatch, or gtceu:me_stocking_pattern_buffer), including its configured item/fluid slots, synced stock amounts, autoPullMode, workingEnabled, circuit, distinct mode, and syncOffset.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "z": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ]
+          },
+          "includeEmpty": {
+            "type": "boolean"
+          },
+          "instanceId": {
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        },
+        "required": [
+          "dimension",
+          "position"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "edit_me_stocking_hatch",
+      "description": "Directly configure an ME stocking input hatch/bus/dual hatch (such as gtceu:me_dual_hatch_stock_part_machine, gtceu:me_stocking_input_bus, gtceu:me_stocking_input_hatch, or gtceu:me_stocking_pattern_buffer): set/add/clear configured item or fluid slots (with optional NBT or meToken), toggle autoPullMode ('off'/'all'/'item'/'fluid'), workingEnabled, ghost circuit (-1 to clear), distinct mode, and syncOffset.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "z": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ]
+          },
+          "autoPullMode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "all",
+              "item",
+              "fluid"
+            ]
+          },
+          "workingEnabled": {
+            "type": "boolean"
+          },
+          "circuit": {
+            "type": "integer",
+            "minimum": -1,
+            "maximum": 32
+          },
+          "distinct": {
+            "type": "boolean"
+          },
+          "syncOffset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 72000
+          },
+          "clearAll": {
+            "type": "boolean"
+          },
+          "stopOnError": {
+            "type": "boolean"
+          },
+          "includeEmpty": {
+            "type": "boolean"
+          },
+          "operations": {
             "type": "array",
+            "minItems": 1,
             "items": {
               "type": "object",
               "properties": {
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "set",
+                    "add",
+                    "clear",
+                    "clear_all"
+                  ]
+                },
+                "slot": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
                 "item": {
                   "type": "string",
                   "minLength": 1
                 },
-                "amount": {
-                  "type": "integer",
-                  "exclusiveMinimum": 0,
-                  "maximum": 2147483647
+                "fluid": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "nbt": {
+                  "type": "string",
+                  "minLength": 2
                 },
                 "meToken": {
                   "type": "string",
@@ -2453,8 +3201,7 @@
                 }
               },
               "required": [
-                "item",
-                "amount"
+                "action"
               ]
             }
           },
@@ -2466,16 +3213,79 @@
         },
         "required": [
           "dimension",
-          "position",
-          "provider",
-          "slot",
-          "inputs",
-          "outputs"
+          "position"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
       "annotations": {
         "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_me_level_emitter",
+      "description": "Read an AE2 ME storage level emitter (ae2:level_emitter) attached to a cable bus: configured target item/fluid, threshold reportingValue, current network value, emitting redstone state, redstoneMode ('high_signal'/'low_signal'), fuzzyMode, craftViaRedstone, and installed upgrade cards.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "z": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ]
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "down",
+              "up",
+              "north",
+              "south",
+              "west",
+              "east"
+            ]
+          },
+          "instanceId": {
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        },
+        "required": [
+          "dimension",
+          "position"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
         "idempotentHint": true,
         "openWorldHint": false
       },
@@ -2484,8 +3294,150 @@
       }
     },
     {
+      "name": "edit_me_level_emitter",
+      "description": "Directly edit an AE2 ME storage level emitter (ae2:level_emitter): set or clear the monitored item/fluid target (with optional NBT or meToken), set the threshold reportingValue, toggle redstoneMode ('high_signal' = emit when stored >= threshold, 'low_signal' = emit when stored < threshold), fuzzyMode, or craftViaRedstone.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "z": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ]
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "down",
+              "up",
+              "north",
+              "south",
+              "west",
+              "east"
+            ]
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "item": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "nbt": {
+                    "type": "string",
+                    "minLength": 2
+                  },
+                  "meToken": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "item"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "fluid": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "nbt": {
+                    "type": "string",
+                    "minLength": 2
+                  },
+                  "meToken": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "fluid"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "clearTarget": {
+            "type": "boolean"
+          },
+          "reportingValue": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "redstoneMode": {
+            "type": "string",
+            "enum": [
+              "high_signal",
+              "low_signal"
+            ]
+          },
+          "fuzzyMode": {
+            "type": "string",
+            "enum": [
+              "ignore_all",
+              "percent_99",
+              "percent_75",
+              "percent_50",
+              "percent_25"
+            ]
+          },
+          "craftViaRedstone": {
+            "type": "boolean"
+          },
+          "instanceId": {
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        },
+        "required": [
+          "dimension",
+          "position"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
       "name": "get_me_craftable",
-      "description": "Find active AE2 crafting patterns for an item and return craftable variants and stored counts.",
+      "description": "Query craftable items and fluids on the AE2 ME network (by exact item, exact fluid, keyword query, or list all with pagination), including stored counts, pattern counts, and currently requested amounts.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2533,6 +3485,24 @@
             "type": "string",
             "minLength": 1
           },
+          "fluid": {
+            "type": "string",
+            "minLength": 1
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
           "instanceId": {
             "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
             "type": "string",
@@ -2541,8 +3511,7 @@
         },
         "required": [
           "dimension",
-          "position",
-          "item"
+          "position"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
@@ -2556,7 +3525,7 @@
     },
     {
       "name": "order_me_craft",
-      "description": "Queue an AE2 native crafting order. AE2 dispatches ingredients and receives products through the configured machine return path. After submission, poll get_me_craft_order for progress. Use a new UUID for each order and reuse it on retries within this world session.",
+      "description": "Submit an AE2 auto-crafting order for an item or fluid on the ME network. orderId is optional (auto-generated if omitted). Optional variant selects among multiple NBT variants, and optional cpuName targets a named crafting CPU.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2604,19 +3573,26 @@
             "type": "string",
             "minLength": 1
           },
+          "fluid": {
+            "type": "string",
+            "minLength": 1
+          },
           "amount": {
             "type": "integer",
             "exclusiveMinimum": 0,
-            "maximum": 2147483647
+            "maximum": 9007199254740991
           },
           "orderId": {
             "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            "format": "uuid"
           },
           "variant": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
+          },
+          "cpuName": {
+            "type": "string",
+            "minLength": 1
           },
           "instanceId": {
             "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
@@ -2627,14 +3603,83 @@
         "required": [
           "dimension",
           "position",
-          "item",
-          "amount",
-          "orderId"
+          "amount"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
       "annotations": {
         "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "list_me_crafting_cpus",
+      "description": "List all AE2 crafting CPUs on the ME network directly from AE2, including storage, co-processors, online/busy status, and every running crafting job (item or fluid, progress, ae2JobId, and MCP orderId if started by MCP).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "z": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ]
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "down",
+              "up",
+              "north",
+              "south",
+              "west",
+              "east"
+            ]
+          },
+          "busyOnly": {
+            "type": "boolean"
+          },
+          "instanceId": {
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        },
+        "required": [
+          "dimension",
+          "position"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
         "idempotentHint": true,
         "openWorldHint": false
       },
@@ -2674,14 +3719,66 @@
     },
     {
       "name": "cancel_me_craft_order",
-      "description": "Cancel a pending or running AE2 crafting order owned by this bridge session.",
+      "description": "Cancel an AE2 auto-crafting job either by MCP orderId, or directly on any crafting CPU in the network by ME node + ae2JobId, cpuIndex, or cpuName (including jobs started in-game).",
       "inputSchema": {
         "type": "object",
         "properties": {
           "orderId": {
             "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            "format": "uuid"
+          },
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "z": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ]
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "down",
+              "up",
+              "north",
+              "south",
+              "west",
+              "east"
+            ]
+          },
+          "ae2JobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "cpuIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "cpuName": {
+            "type": "string",
+            "minLength": 1
           },
           "instanceId": {
             "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
@@ -2689,9 +3786,6 @@
             "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
           }
         },
-        "required": [
-          "orderId"
-        ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
       "annotations": {
@@ -2850,7 +3944,7 @@
             "type": "string",
             "minLength": 1
           },
-          "drive": {
+          "meNode": {
             "type": "object",
             "properties": {
               "dimension": {
@@ -2899,10 +3993,6 @@
               "position"
             ]
           },
-          "expectedWorldFolder": {
-            "type": "string",
-            "minLength": 1
-          },
           "expectedSourceToken": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
@@ -2918,9 +4008,7 @@
           "position",
           "side",
           "item",
-          "drive",
-          "expectedWorldFolder",
-          "expectedSourceToken"
+          "meNode"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
@@ -2976,7 +4064,7 @@
               "position"
             ]
           },
-          "drive": {
+          "meNode": {
             "type": "object",
             "properties": {
               "dimension": {
@@ -3037,8 +4125,7 @@
         },
         "required": [
           "hatch",
-          "drive",
-          "expectedSourceToken"
+          "meNode"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
@@ -3209,7 +4296,7 @@
               "position"
             ]
           },
-          "drive": {
+          "meNode": {
             "type": "object",
             "properties": {
               "dimension": {
@@ -3314,7 +4401,7 @@
         "required": [
           "structure",
           "controller",
-          "drive"
+          "meNode"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
@@ -3516,10 +4603,6 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "expectedWorldFolder": {
-            "type": "string",
-            "minLength": 1
-          },
           "taskId": {
             "type": "string",
             "pattern": "^[0-9a-fA-F]{1,16}$"
@@ -3531,7 +4614,6 @@
           }
         },
         "required": [
-          "expectedWorldFolder",
           "taskId"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
@@ -3551,7 +4633,7 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "drive": {
+          "meNode": {
             "type": "object",
             "properties": {
               "dimension": {
@@ -3611,15 +4693,11 @@
           "amount": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 64
+            "maximum": 2147483647
           },
           "expectedSourceToken": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
-          },
-          "expectedWorldFolder": {
-            "type": "string",
-            "minLength": 1
           },
           "instanceId": {
             "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
@@ -3628,12 +4706,10 @@
           }
         },
         "required": [
-          "drive",
+          "meNode",
           "taskId",
           "item",
-          "amount",
-          "expectedSourceToken",
-          "expectedWorldFolder"
+          "amount"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
@@ -3651,10 +4727,6 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "expectedWorldFolder": {
-            "type": "string",
-            "minLength": 1
-          },
           "rewardId": {
             "type": "string",
             "pattern": "^[0-9a-fA-F]{1,16}$"
@@ -3671,7 +4743,6 @@
           }
         },
         "required": [
-          "expectedWorldFolder",
           "rewardId"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
@@ -3903,7 +4974,7 @@
               "z"
             ]
           },
-          "drive": {
+          "meNode": {
             "type": "object",
             "properties": {
               "dimension": {
@@ -3952,10 +5023,6 @@
               "position"
             ]
           },
-          "expectedWorldFolder": {
-            "type": "string",
-            "minLength": 1
-          },
           "instanceId": {
             "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
             "type": "string",
@@ -3965,8 +5032,7 @@
         "required": [
           "dimension",
           "position",
-          "drive",
-          "expectedWorldFolder"
+          "meNode"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
@@ -4025,66 +5091,6 @@
       }
     },
     {
-      "name": "find_spruce_and_me",
-      "description": "Find giant spruce trunk bases and active AE2 network endpoints near a position in loaded chunks.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "dimension": {
-            "type": "string",
-            "minLength": 1
-          },
-          "position": {
-            "type": "object",
-            "properties": {
-              "x": {
-                "type": "integer",
-                "minimum": -2147483648,
-                "maximum": 2147483647
-              },
-              "y": {
-                "type": "integer",
-                "minimum": -2147483648,
-                "maximum": 2147483647
-              },
-              "z": {
-                "type": "integer",
-                "minimum": -2147483648,
-                "maximum": 2147483647
-              }
-            },
-            "required": [
-              "x",
-              "y",
-              "z"
-            ]
-          },
-          "radius": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 48
-          },
-          "instanceId": {
-            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
-            "type": "string",
-            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
-          }
-        },
-        "required": [
-          "dimension",
-          "position"
-        ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
-      },
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false
-      },
-      "execution": {
-        "taskSupport": "forbidden"
-      }
-    },
-    {
       "name": "inspect_giant_spruce",
       "description": "Check the northwest corner of a giant spruce and the ME network for a harvest and 2x2 replant.",
       "inputSchema": {
@@ -4119,7 +5125,7 @@
               "z"
             ]
           },
-          "drive": {
+          "meNode": {
             "type": "object",
             "properties": {
               "dimension": {
@@ -4177,7 +5183,7 @@
         "required": [
           "dimension",
           "position",
-          "drive"
+          "meNode"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
@@ -4191,7 +5197,7 @@
     },
     {
       "name": "harvest_giant_spruce_to_me",
-      "description": "Harvest an inspected giant spruce into ME and replant four saplings at its 2x2 base.",
+      "description": "Harvest a 2x2 giant spruce tree at the given root directly into ME and replant four saplings.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4224,7 +5230,7 @@
               "z"
             ]
           },
-          "drive": {
+          "meNode": {
             "type": "object",
             "properties": {
               "dimension": {
@@ -4273,10 +5279,6 @@
               "position"
             ]
           },
-          "expectedPlan": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{64}$"
-          },
           "instanceId": {
             "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
             "type": "string",
@@ -4286,8 +5288,7 @@
         "required": [
           "dimension",
           "position",
-          "drive",
-          "expectedPlan"
+          "meNode"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
@@ -4334,7 +5335,7 @@
               "z"
             ]
           },
-          "drive": {
+          "meNode": {
             "type": "object",
             "properties": {
               "dimension": {
@@ -4383,10 +5384,6 @@
               "position"
             ]
           },
-          "expectedWorldFolder": {
-            "type": "string",
-            "minLength": 1
-          },
           "instanceId": {
             "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
             "type": "string",
@@ -4396,8 +5393,7 @@
         "required": [
           "dimension",
           "position",
-          "drive",
-          "expectedWorldFolder"
+          "meNode"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },

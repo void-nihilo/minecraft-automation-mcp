@@ -137,7 +137,7 @@ final class MeWorkbenchOperations {
                 }
                 JsonObject entry = requested.getAsJsonObject();
                 ResourceLocation id = MinecraftAutomationBridge.resourceId(entry, "item");
-                String token = MinecraftAutomationBridge.stringField(entry, "expectedSourceToken");
+                String token = MinecraftAutomationBridge.optionalStringField(entry, "expectedSourceToken");
                 selected[slot] = MeOperations.resolveMeStack(stacks, AEItemKey.class, id, token);
             }
         }
@@ -193,48 +193,42 @@ final class MeWorkbenchOperations {
         Map<AEItemKey, Integer> produced = new LinkedHashMap<>();
         addOutput(produced, output);
         remainders.forEach(stack -> addOutput(produced, stack));
-        Map<AEItemKey, Long> balances = new LinkedHashMap<>();
-        inputs.keySet().forEach(key -> balances.put(key, initial.get(key)));
-        produced.keySet().forEach(key -> balances.putIfAbsent(key, initial.get(key)));
-        Map<AEItemKey, Long> expectedBalances = new LinkedHashMap<>(balances);
+        Map<AEItemKey, Long> withdrawnInputs = new LinkedHashMap<>();
+        Map<AEItemKey, Long> insertedOutputs = new LinkedHashMap<>();
 
         try {
             for (var entry : inputs.entrySet()) {
                 var key = entry.getKey();
                 int amount = entry.getValue();
                 long extracted = MeOperations.mutateMe(grid, storage, actor, key, amount, false, Actionable.MODULATE);
-                long after = MeOperations.count(storage, key);
-                if (extracted != amount || !MeOperations.matchesWithdrawal(balances.get(key), amount, after)) {
+                if (extracted > 0) {
+                    withdrawnInputs.merge(key, extracted, Long::sum);
+                }
+                if (extracted != amount) {
                     throw new BridgeError("craft_input_refused", "ME did not provide the planned input " + key.getId());
                 }
-                expectedBalances.put(key, after);
             }
             for (var entry : produced.entrySet()) {
                 var key = entry.getKey();
                 int amount = entry.getValue();
-                long before = expectedBalances.get(key);
-                long expected = before > Long.MAX_VALUE - amount ? Long.MAX_VALUE : before + amount;
-                if (MeOperations.mutateMe(grid, storage, actor, key, amount, true, Actionable.SIMULATE) != amount
-                        || MeOperations.mutateMe(grid, storage, actor, key, amount, true, Actionable.MODULATE) != amount
-                        || MeOperations.count(storage, key) != expected) {
-                    throw new BridgeError("craft_output_refused", "ME cannot retain the result or remainder " + key.getId());
+                if (MeOperations.mutateMe(grid, storage, actor, key, amount, true, Actionable.SIMULATE) != amount) {
+                    throw new BridgeError("craft_output_refused", "ME cannot accept the result or remainder " + key.getId());
                 }
-                expectedBalances.put(key, expected);
-            }
-            for (var entry : expectedBalances.entrySet()) {
-                if (MeOperations.count(storage, entry.getKey()) != entry.getValue()) {
-                    throw new BridgeError("craft_balance_mismatch", "ME did not retain the planned item balance");
+                long accepted = MeOperations.mutateMe(grid, storage, actor, key, amount, true, Actionable.MODULATE);
+                if (accepted > 0) {
+                    insertedOutputs.merge(key, accepted, Long::sum);
+                }
+                if (accepted != amount) {
+                    throw new BridgeError("craft_output_refused", "ME did not accept the full result or remainder " + key.getId());
                 }
             }
         } catch (RuntimeException failure) {
             try {
-                for (var entry : balances.entrySet()) {
-                    if (MeOperations.count(storage, entry.getKey()) > entry.getValue()) {
-                        MeOperations.restoreMe(storage, actor, entry.getKey(), entry.getValue());
-                    }
+                for (var entry : insertedOutputs.entrySet()) {
+                    MeOperations.takeBackFromMe(storage, actor, entry.getKey(), entry.getValue());
                 }
-                for (var entry : balances.entrySet()) {
-                    MeOperations.restoreMe(storage, actor, entry.getKey(), entry.getValue());
+                for (var entry : withdrawnInputs.entrySet()) {
+                    MeOperations.returnToMe(storage, actor, entry.getKey(), entry.getValue());
                 }
             } catch (RuntimeException rollback) {
                 failure.addSuppressed(rollback);
@@ -271,6 +265,11 @@ final class MeWorkbenchOperations {
     private record Craft(JsonObject result, List<ItemStack> remainders) {}
 
     static ItemStack encodePattern(ServerLevel level, ResourceLocation recipeId, ItemStack[] inputs) {
+        return encodePattern(level, recipeId, inputs, false, false);
+    }
+
+    static ItemStack encodePattern(ServerLevel level, ResourceLocation recipeId, ItemStack[] inputs,
+                                   boolean allowSubstitutions, boolean allowFluidSubstitutions) {
         CraftingRecipe recipe = recipe(level, recipeId);
         var grid = new TransientCraftingContainer(new WorkbenchMenu(), 3, 3);
         for (int slot = 0; slot < GRID_SIZE; slot++) {
@@ -286,7 +285,8 @@ final class MeWorkbenchOperations {
             if (output.isEmpty() || recipe.isSpecial()) {
                 throw new BridgeError("unsupported_pattern_recipe", "AE2 requires a recipe with a fixed crafting result");
             }
-            return PatternDetailsHelper.encodeCraftingPattern(recipe, inputs, output, false, false);
+            return PatternDetailsHelper.encodeCraftingPattern(
+                    recipe, inputs, output, allowSubstitutions, allowFluidSubstitutions);
         } finally {
             ForgeHooks.setCraftingPlayer(previousPlayer);
         }

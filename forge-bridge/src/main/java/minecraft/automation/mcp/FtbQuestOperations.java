@@ -121,14 +121,14 @@ final class FtbQuestOperations {
             throw new BridgeError("ftb_task_locked", "The task is locked or already finished");
         }
         int amount = MinecraftAutomationBridge.coordinate(request, "amount");
-        if (amount < 1 || amount > 64) {
-            throw new BridgeError("invalid_ftb_amount", "Submit one to 64 items per call");
+        if (amount < 1) {
+            throw new BridgeError("invalid_ftb_amount", "Submit a positive number of items");
         }
         ResourceLocation item = ResourceLocation.tryParse(MinecraftAutomationBridge.stringField(request, "item"));
         if (item == null) {
             throw new BridgeError("invalid_ftb_item", "Use an item registry ID");
         }
-        String token = MinecraftAutomationBridge.stringField(request, "expectedSourceToken");
+        String token = MinecraftAutomationBridge.optionalStringField(request, "expectedSourceToken");
         var grid = endpoint.grid();
         var actor = MeOperations.playerAction(endpoint.level());
         var storage = grid.getStorageService().getInventory();

@@ -171,6 +171,27 @@ final class TankOperations {
         throw new BridgeError("source_changed", "Source fluid no longer matches the tank read");
     }
 
+    static FluidStack selectByFluid(Map<FluidVariant, Long> before, net.minecraft.resources.ResourceLocation fluidId, int amount) {
+        Map.Entry<FluidVariant, Long> matched = null;
+        int count = 0;
+        for (var entry : before.entrySet()) {
+            if (fluidId.equals(ForgeRegistries.FLUIDS.getKey(entry.getKey().fluid()))) {
+                matched = entry;
+                count++;
+            }
+        }
+        if (count == 0) {
+            throw new BridgeError("insufficient_fluid", "Source tank does not contain " + fluidId);
+        }
+        if (count > 1) {
+            throw new BridgeError("ambiguous_fluid", "Multiple variants of " + fluidId + " exist in tank; supply expectedSourceToken");
+        }
+        if (matched.getValue() < amount) {
+            throw new BridgeError("insufficient_fluid", "Source tank contains less fluid than requested");
+        }
+        return matched.getKey().stack(amount);
+    }
+
     static long amount(Map<FluidVariant, Long> balances, FluidStack fluid) {
         return balances.getOrDefault(FluidVariant.of(fluid), 0L);
     }

@@ -53,15 +53,14 @@ final class RubberTreeOperations {
         var grid = endpoint.grid();
         var storage = grid.getStorageService().getInventory();
         var actor = MeOperations.playerAction(endpoint.level());
-        Map<AEItemKey, Long> balances = new LinkedHashMap<>();
         for (var drop : drops.entrySet()) {
-            balances.put(drop.getKey(), MeOperations.count(storage, drop.getKey()));
             if (MeOperations.mutateMe(grid, storage, actor, drop.getKey(), drop.getValue(), true, Actionable.SIMULATE)
                     != drop.getValue()) {
                 throw new BridgeError("rubber_me_full", "ME cannot accept all rubber tree drops");
             }
         }
 
+        Map<AEItemKey, Long> inserted = new LinkedHashMap<>();
         try {
             for (BlockPos pos : logs.keySet()) {
                 if (!level.setBlock(pos, Blocks.AIR.defaultBlockState(), CHANGE_FLAGS)) {
@@ -71,17 +70,18 @@ final class RubberTreeOperations {
             for (var drop : drops.entrySet()) {
                 AEItemKey key = drop.getKey();
                 int amount = drop.getValue();
-                long before = balances.get(key);
-                long expected = before > Long.MAX_VALUE - amount ? Long.MAX_VALUE : before + amount;
-                if (MeOperations.mutateMe(grid, storage, actor, key, amount, true, Actionable.MODULATE) != amount
-                        || MeOperations.count(storage, key) != expected) {
-                    throw new BridgeError("rubber_me_full", "ME did not retain all rubber tree drops");
+                long accepted = MeOperations.mutateMe(grid, storage, actor, key, amount, true, Actionable.MODULATE);
+                if (accepted > 0) {
+                    inserted.merge(key, accepted, Long::sum);
+                }
+                if (accepted != amount) {
+                    throw new BridgeError("rubber_me_full", "ME did not accept all rubber tree drops");
                 }
             }
         } catch (RuntimeException failure) {
             try {
                 logs.forEach((pos, state) -> level.setBlock(pos, state, CHANGE_FLAGS));
-                balances.forEach((key, before) -> MeOperations.restoreMe(storage, actor, key, before));
+                inserted.forEach((key, amount) -> MeOperations.takeBackFromMe(storage, actor, key, amount));
             } catch (RuntimeException rollback) {
                 failure.addSuppressed(rollback);
                 throw new IllegalStateException("Rubber tree harvest rollback did not finish", failure);

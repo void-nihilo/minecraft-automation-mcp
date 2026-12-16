@@ -74,6 +74,7 @@ public final class MinecraftAutomationBridge {
     private final Map<UUID, BatchReceipt> batchReceipts = new LinkedHashMap<>();
     private final String instanceId = UUID.randomUUID().toString();
     private volatile MinecraftServer activeWorld;
+    private JsonObject lastReload;
 
     public MinecraftAutomationBridge() {
         MinecraftForge.EVENT_BUS.addListener(this::onWorldStarted);
@@ -102,7 +103,9 @@ public final class MinecraftAutomationBridge {
                 return McpHttpEndpoint.toolError("instance_changed", "The instance changed. Refresh get_game_status.");
             }
             arguments.addProperty("operation", name);
-            return McpHttpEndpoint.toolResult(invoke(arguments), false);
+            JsonObject result = invoke(arguments);
+            boolean reloadFailed = "reload".equals(name) && !"completed".equals(result.get("state").getAsString());
+            return McpHttpEndpoint.toolResult(result, reloadFailed);
         } catch (BridgeError exception) {
             return McpHttpEndpoint.toolError(exception.code, exception.getMessage());
         } catch (IllegalArgumentException exception) {
@@ -127,6 +130,7 @@ public final class MinecraftAutomationBridge {
     private void onWorldStopping(ServerStoppingEvent event) {
         if (activeWorld == event.getServer()) {
             activeWorld = null;
+            lastReload = null;
             meCrafting.clear();
             batchReceipts.clear();
             treeFarm.stop();
@@ -170,41 +174,32 @@ public final class MinecraftAutomationBridge {
 
         return switch (operation) {
             case "get_game_status" -> onServerThread(server, () -> gameStatus(server));
+            case "reload" -> onServerThread(server, 60, () -> reload(server));
             case "set_wandering_trader_spawning" -> {
-                String expectedWorld = stringField(request, "expectedWorldFolder");
                 boolean enabled = booleanField(request, "enabled");
-                yield onServerThread(server, () -> setWanderingTraderSpawning(server, expectedWorld, enabled));
+                yield onServerThread(server, () -> setWanderingTraderSpawning(server, enabled));
             }
             case "set_overworld_chunks_to_plains" -> {
-                String expectedWorld = stringField(request, "expectedWorldFolder");
                 int minX = coordinate(request, "minChunkX");
                 int maxX = coordinate(request, "maxChunkX");
                 int minZ = coordinate(request, "minChunkZ");
                 int maxZ = coordinate(request, "maxChunkZ");
-                yield onServerThread(server, () -> setOverworldChunksToPlains(server, expectedWorld, minX, maxX, minZ, maxZ));
-            }
-            case "find_spruce_and_me" -> {
-                BlockLocation site = location(request);
-                int radius = request.has("radius") ? coordinate(request, "radius") : 24;
-                yield onServerThread(server, () -> GiantSpruceOperations.find(site.level(server), site.position, radius));
+                yield onServerThread(server, () -> setOverworldChunksToPlains(server, minX, maxX, minZ, maxZ));
             }
             case "inspect_giant_spruce", "harvest_giant_spruce_to_me" -> {
                 requireAe2();
                 BlockLocation site = location(request);
-                BlockLocation drive = location(objectField(request, "drive"));
-                String expected = operation.equals("inspect_giant_spruce") ? null : stringField(request, "expectedPlan");
+                BlockLocation meNode = location(objectField(request, "meNode"));
+                boolean harvest = "harvest_giant_spruce_to_me".equals(operation);
                 yield onServerThread(server, () -> GiantSpruceOperations.run(site.level(server), site.position,
-                        drive.me(server), expected));
+                        meNode.me(server), harvest));
             }
             case "harvest_rubber_trunk_to_me" -> {
                 requireAe2();
                 BlockLocation site = location(request);
-                BlockLocation drive = location(objectField(request, "drive"));
-                String expectedWorld = stringField(request, "expectedWorldFolder");
-                yield onServerThread(server, () -> {
-                    requireExpectedWorld(server, expectedWorld);
-                    return RubberTreeOperations.harvest(site.level(server), site.position, drive.me(server));
-                });
+                BlockLocation meNode = location(objectField(request, "meNode"));
+                yield onServerThread(server, () ->
+                        RubberTreeOperations.harvest(site.level(server), site.position, meNode.me(server)));
             }
             case "list_ftb_quest_chapters", "list_ftb_quests", "get_ftb_quest" -> {
                 if (!ModList.get().isLoaded("ftbquests")) {
@@ -217,22 +212,14 @@ public final class MinecraftAutomationBridge {
                 if (!ModList.get().isLoaded("ftbquests")) {
                     throw new BridgeError("ftb_quests_unavailable", "FTB Quests is not loaded");
                 }
-                BlockLocation drive = location(objectField(request, "drive"));
-                String expectedWorld = stringField(request, "expectedWorldFolder");
-                yield onServerThread(server, () -> {
-                    requireExpectedWorld(server, expectedWorld);
-                    return FtbQuestOperations.run(server, operation, request, drive.me(server));
-                });
+                BlockLocation meNode = location(objectField(request, "meNode"));
+                yield onServerThread(server, () -> FtbQuestOperations.run(server, operation, request, meNode.me(server)));
             }
             case "check_ftb_task", "claim_ftb_reward" -> {
                 if (!ModList.get().isLoaded("ftbquests")) {
                     throw new BridgeError("ftb_quests_unavailable", "FTB Quests is not loaded");
                 }
-                String expectedWorld = stringField(request, "expectedWorldFolder");
-                yield onServerThread(server, () -> {
-                    requireExpectedWorld(server, expectedWorld);
-                    return FtbQuestOperations.run(server, operation, request);
-                });
+                yield onServerThread(server, () -> FtbQuestOperations.run(server, operation, request));
             }
             case "start_tree_farm" -> {
                 BlockLocation site = location(request);
@@ -249,12 +236,8 @@ public final class MinecraftAutomationBridge {
             case "start_me_spruce_farm" -> {
                 requireAe2();
                 BlockLocation site = location(request);
-                BlockLocation drive = location(objectField(request, "drive"));
-                String expectedWorld = stringField(request, "expectedWorldFolder");
-                yield onServerThread(server, () -> {
-                    requireExpectedWorld(server, expectedWorld);
-                    return meSpruceFarm.start(site.level(server), site.position, drive.me(server));
-                });
+                BlockLocation meNode = location(objectField(request, "meNode"));
+                yield onServerThread(server, () -> meSpruceFarm.start(site.level(server), site.position, meNode.me(server)));
             }
             case "get_me_spruce_farm_status" -> onServerThread(server, meSpruceFarm::status);
             case "stop_me_spruce_farm" -> onServerThread(server, meSpruceFarm::stop);
@@ -273,20 +256,13 @@ public final class MinecraftAutomationBridge {
             }
             case "remove_block" -> {
                 BlockLocation site = location(request);
-                String expectedWorld = stringField(request, "expectedWorldFolder");
                 ResourceLocation expectedBlock = resourceId(request, "expectedBlock");
-                yield onServerThread(server, () -> {
-                    requireExpectedWorld(server, expectedWorld);
-                    return removeBlock(site.level(server), site.position, expectedBlock);
-                });
+                yield onServerThread(server, () -> removeBlock(site.level(server), site.position, expectedBlock));
             }
             case "load_existing_chunks" -> {
                 ResourceLocation dimension = dimension(request);
-                String expectedWorld = stringField(request, "expectedWorldFolder");
-                yield onServerThread(server, () -> {
-                    requireExpectedWorld(server, expectedWorld);
-                    return loadExistingChunks(dimensionLevel(server, dimension), batchArray(request, "chunks", 4));
-                });
+                yield onServerThread(server, () ->
+                        loadExistingChunks(dimensionLevel(server, dimension), batchArray(request, "chunks", 4)));
             }
             case "check_multiblock_blocks" -> onServerThread(server, () -> checkMultiblockBlocks(server, request));
             case "get_container" -> {
@@ -338,42 +314,128 @@ public final class MinecraftAutomationBridge {
                         ? MeWorkbenchOperations.findByOutput(server.overworld(), id)
                         : MeWorkbenchOperations.describe(server.overworld(), id));
             }
-            case "encode_me_crafting_pattern", "encode_me_processing_pattern" -> {
+            case "get_me_pattern_provider" -> {
                 requireAe2();
                 BlockLocation site = location(request);
-                JsonObject providerLocation = objectField(request, "provider");
-                BlockPos provider = position(providerLocation);
-                Direction providerSide = optionalSide(providerLocation);
-                int slot = coordinate(request, "slot");
-                boolean processing = "encode_me_processing_pattern".equals(operation);
-                ResourceLocation recipe = processing ? null : resourceId(request, "recipe");
-                JsonArray ingredients = processing ? processingArray(request, "inputs") : craftingGrid(request);
-                JsonArray outputs = processing ? processingArray(request, "outputs") : null;
+                yield onServerThread(server, () ->
+                        MeCraftingOperations.patternProviderContents(site.level(server), site.position, site.side));
+            }
+            case "list_me_network_devices" -> {
+                requireAe2();
+                BlockLocation site = location(request);
+                String query = request.has("query") ? stringField(request, "query") : null;
+                boolean onlyPatternContainers = request.has("onlyPatternContainers")
+                        && booleanField(request, "onlyPatternContainers");
+                boolean onlineOnly = request.has("onlineOnly") && booleanField(request, "onlineOnly");
+                int offset = request.has("offset") ? coordinate(request, "offset") : 0;
+                int limit = request.has("limit") ? coordinate(request, "limit") : 100;
+                yield onServerThread(server, () -> MeNetworkOperations.listDevices(
+                        site.me(server), query, onlyPatternContainers, onlineOnly, offset, limit));
+            }
+            case "list_me_network_patterns" -> {
+                requireAe2();
+                BlockLocation site = location(request);
+                String query = request.has("query") ? stringField(request, "query") : null;
+                String outputQuery = request.has("outputQuery") ? stringField(request, "outputQuery") : null;
+                String inputQuery = request.has("inputQuery") ? stringField(request, "inputQuery") : null;
+                String providerQuery = request.has("providerQuery") ? stringField(request, "providerQuery") : null;
+                Boolean includeEmptyProviders = request.has("includeEmptyProviders")
+                        ? booleanField(request, "includeEmptyProviders") : null;
+                int offset = request.has("offset") ? coordinate(request, "offset") : 0;
+                int limit = request.has("limit") ? coordinate(request, "limit") : 100;
+                yield onServerThread(server, () -> MeNetworkOperations.listPatterns(
+                        site.me(server), query, outputQuery, inputQuery, providerQuery,
+                        includeEmptyProviders, offset, limit));
+            }
+            case "edit_me_provider_patterns" -> {
+                requireAe2();
                 yield onServerThread(server, () -> {
-                    loadedLevel(server, site.dimension, provider);
-                    return processing
-                            ? MeCraftingOperations.installProcessingPattern(site.me(server), provider, providerSide, slot, ingredients, outputs)
-                            : MeCraftingOperations.installPattern(site.me(server), provider, providerSide, slot, recipe, ingredients);
+                    JsonObject result = MeNetworkOperations.editProviderPatterns(server, request);
+                    LOGGER.info("Minecraft Automation MCP edited AE2 provider patterns: total={}, succeeded={}, failed={}",
+                            result.get("total").getAsInt(), result.get("succeeded").getAsInt(), result.get("failed").getAsInt());
+                    return result;
                 });
             }
-            case "get_me_craftable", "order_me_craft" -> {
+            case "get_me_stocking_hatch" -> {
+                requireGt();
                 requireAe2();
                 BlockLocation site = location(request);
-                ResourceLocation item = resourceId(request, "item");
-                if ("get_me_craftable".equals(operation)) {
-                    yield onServerThread(server, () ->
-                            MeCraftingOperations.craftables(site.me(server), item));
-                }
-                UUID id = UUID.fromString(stringField(request, "orderId"));
-                String variant = request.has("variant") ? stringField(request, "variant") : null;
-                int amount = coordinate(request, "amount");
+                boolean includeEmpty = request.has("includeEmpty") && booleanField(request, "includeEmpty");
                 yield onServerThread(server, () ->
-                        meCrafting.order(site.me(server), id, item, variant, amount));
+                        MeStockingHatchOperations.inspect(site.level(server), site.position, includeEmpty));
             }
-            case "get_me_craft_order", "cancel_me_craft_order" -> {
+            case "edit_me_stocking_hatch" -> {
+                requireGt();
+                requireAe2();
+                BlockLocation site = location(request);
+                yield onServerThread(server, () -> {
+                    JsonObject result = MeStockingHatchOperations.edit(site.level(server), site.position, request);
+                    LOGGER.info("Minecraft Automation MCP edited ME stocking hatch at {} {}", site.dimension, site.position);
+                    return result;
+                });
+            }
+            case "get_me_level_emitter" -> {
+                requireAe2();
+                BlockLocation site = location(request);
+                yield onServerThread(server, () ->
+                        MeLevelEmitterOperations.inspect(site.level(server), site.position, site.side));
+            }
+            case "edit_me_level_emitter" -> {
+                requireAe2();
+                BlockLocation site = location(request);
+                yield onServerThread(server, () -> {
+                    JsonObject result = MeLevelEmitterOperations.edit(
+                            site.level(server), site.position, site.side, request);
+                    LOGGER.info("Minecraft Automation MCP edited ME level emitter at {} {} side={}",
+                            site.dimension, site.position, result.has("side") ? result.get("side").getAsString() : "auto");
+                    return result;
+                });
+            }
+            case "get_me_craftable" -> {
+                requireAe2();
+                BlockLocation site = location(request);
+                ResourceLocation item = request.has("item") ? resourceId(request, "item") : null;
+                ResourceLocation fluid = request.has("fluid") ? resourceId(request, "fluid") : null;
+                String query = optionalStringField(request, "query");
+                int offset = request.has("offset") ? coordinate(request, "offset") : 0;
+                int limit = request.has("limit") ? coordinate(request, "limit") : 100;
+                yield onServerThread(server, () ->
+                        MeCraftingOperations.craftables(site.me(server), item, fluid, query, offset, limit));
+            }
+            case "order_me_craft" -> {
+                requireAe2();
+                BlockLocation site = location(request);
+                ResourceLocation item = request.has("item") ? resourceId(request, "item") : null;
+                ResourceLocation fluid = request.has("fluid") ? resourceId(request, "fluid") : null;
+                UUID id = request.has("orderId") ? UUID.fromString(stringField(request, "orderId")) : null;
+                String variant = optionalStringField(request, "variant");
+                String cpuName = optionalStringField(request, "cpuName");
+                long amount = positiveLongField(request, "amount");
+                yield onServerThread(server, () ->
+                        meCrafting.order(site.me(server), id, item, fluid, variant, amount, cpuName));
+            }
+            case "list_me_crafting_cpus" -> {
+                requireAe2();
+                BlockLocation site = location(request);
+                boolean busyOnly = request.has("busyOnly") && booleanField(request, "busyOnly");
+                yield onServerThread(server, () -> meCrafting.listCpus(site.me(server), busyOnly));
+            }
+            case "get_me_craft_order" -> {
                 requireAe2();
                 UUID id = UUID.fromString(stringField(request, "orderId"));
-                yield onServerThread(server, () -> meCrafting.status(id, "cancel_me_craft_order".equals(operation)));
+                yield onServerThread(server, () -> meCrafting.status(id, false));
+            }
+            case "cancel_me_craft_order" -> {
+                requireAe2();
+                if (request.has("orderId")) {
+                    UUID id = UUID.fromString(stringField(request, "orderId"));
+                    yield onServerThread(server, () -> meCrafting.status(id, true));
+                }
+                BlockLocation site = location(request);
+                UUID ae2JobId = request.has("ae2JobId") ? UUID.fromString(stringField(request, "ae2JobId")) : null;
+                Integer cpuIndex = request.has("cpuIndex") ? coordinate(request, "cpuIndex") : null;
+                String cpuName = optionalStringField(request, "cpuName");
+                yield onServerThread(server, () -> meCrafting.cancelCpuJob(site.me(server), ae2JobId, cpuIndex, cpuName));
             }
             case "craft_from_me" -> {
                 requireAe2();
@@ -393,8 +455,8 @@ public final class MinecraftAutomationBridge {
                 ResourceLocation recipe = resourceId(request, "recipe");
                 JsonArray grid = craftingGrid(request);
                 int repetitions = coordinate(request, "repetitions");
-                if (repetitions < 1 || repetitions > 64) {
-                    throw new IllegalArgumentException("Choose between 1 and 64 crafts");
+                if (repetitions < 1) {
+                    throw new IllegalArgumentException("Choose a positive craft count");
                 }
                 yield onServerThread(server, () -> runBatchWrite(server, request,
                         () -> MeWorkbenchOperations.craftBatch(site.me(server), recipe, grid, repetitions)));
@@ -404,9 +466,28 @@ public final class MinecraftAutomationBridge {
                 boolean item = "get_me_item".equals(operation);
                 BlockLocation site = location(request);
                 String field = item ? "item" : "fluid";
-                ResourceLocation id = resourceId(request, field);
-                yield onServerThread(server, () -> MeOperations.contents(
-                        site.me(server), id, item ? AEItemKey.class : AEFluidKey.class, field));
+                Class<? extends appeng.api.stacks.AEKey> keyType = item ? AEItemKey.class : AEFluidKey.class;
+                if (request.has(field)) {
+                    ResourceLocation id = resourceId(request, field);
+                    yield onServerThread(server, () -> MeOperations.contents(site.me(server), id, keyType, field));
+                }
+                String query = optionalStringField(request, "query");
+                String sortBy = optionalStringField(request, "sortBy");
+                int offset = request.has("offset") ? coordinate(request, "offset") : 0;
+                int limit = request.has("limit") ? coordinate(request, "limit") : 100;
+                yield onServerThread(server, () -> MeOperations.listStorage(site.me(server), keyType, query, sortBy, offset, limit));
+            }
+            case "list_me_storage" -> {
+                requireAe2();
+                BlockLocation site = location(request);
+                String kind = optionalStringField(request, "kind");
+                Class<? extends appeng.api.stacks.AEKey> keyType = "item".equals(kind) ? AEItemKey.class
+                        : "fluid".equals(kind) ? AEFluidKey.class : null;
+                String query = optionalStringField(request, "query");
+                String sortBy = optionalStringField(request, "sortBy");
+                int offset = request.has("offset") ? coordinate(request, "offset") : 0;
+                int limit = request.has("limit") ? coordinate(request, "limit") : 100;
+                yield onServerThread(server, () -> MeOperations.listStorage(site.me(server), keyType, query, sortBy, offset, limit));
             }
             case "get_me_machine_snapshot" -> onServerThread(server, () -> meMachineSnapshot(server, request));
             case "transfer_me_machine_batch" -> {
@@ -417,30 +498,23 @@ public final class MinecraftAutomationBridge {
             case "get_host_inventory" -> onServerThread(server, () -> HostInventoryOperations.contents(server));
             case "transfer_host_me_item" -> {
                 requireAe2();
-                BlockLocation drive = location(objectField(request, "drive"));
+                BlockLocation meNode = location(objectField(request, "meNode"));
                 ResourceLocation item = resourceId(request, "item");
                 boolean toMe = transferDirection(stringField(request, "direction"), "me", "Invalid ME transfer direction");
                 int slot = coordinate(request, "slot");
                 int amount = coordinate(request, "amount");
-                String token = stringField(request, "expectedSourceToken");
-                String expectedWorld = stringField(request, "expectedWorldFolder");
-                yield onServerThread(server, () -> {
-                    requireExpectedWorld(server, expectedWorld);
-                    return HostInventoryOperations.transfer(server, drive.me(server), slot, item, amount, token, toMe);
-                });
+                String token = optionalStringField(request, "expectedSourceToken");
+                yield onServerThread(server, () ->
+                        HostInventoryOperations.transfer(server, meNode.me(server), slot, item, amount, token, toMe));
             }
             case "place_block_from_me" -> {
                 requireAe2();
-                requireGt();
                 BlockLocation site = location(request);
-                BlockLocation drive = location(objectField(request, "drive"));
+                BlockLocation meNode = location(objectField(request, "meNode"));
                 ResourceLocation item = resourceId(request, "item");
-                String token = stringField(request, "expectedSourceToken");
-                String expectedWorld = stringField(request, "expectedWorldFolder");
-                yield onServerThread(server, () -> {
-                    requireExpectedWorld(server, expectedWorld);
-                    return MeBlockPlacementOperations.place(site.level(server), site.position, drive.me(server), item, token);
-                });
+                String token = optionalStringField(request, "expectedSourceToken");
+                yield onServerThread(server, () ->
+                        MeBlockPlacementOperations.place(site.level(server), site.position, meNode.me(server), item, token));
             }
             case "install_gt_cover_from_me" -> {
                 requireAe2();
@@ -448,69 +522,59 @@ public final class MinecraftAutomationBridge {
                 ResourceLocation item = resourceId(request, "item");
                 Direction side = side(request);
                 BlockLocation site = location(request);
-                BlockLocation drive = location(objectField(request, "drive"));
-                String token = stringField(request, "expectedSourceToken");
-                String expectedWorld = stringField(request, "expectedWorldFolder");
-                yield onServerThread(server, () -> {
-                    requireExpectedWorld(server, expectedWorld);
-                    return MeGtCoverOperations.install(site.level(server), site.position, side,
-                            drive.me(server), item, token);
-                });
+                BlockLocation meNode = location(objectField(request, "meNode"));
+                String token = optionalStringField(request, "expectedSourceToken");
+                yield onServerThread(server, () -> MeGtCoverOperations.install(site.level(server), site.position, side,
+                        meNode.me(server), item, token));
             }
             case "transfer_me_item" -> {
                 requireAe2();
-                if (request.has("container") == request.has("chest")) {
-                    throw new IllegalArgumentException("Supply one container location");
-                }
-                BlockLocation container = location(objectField(request, request.has("container") ? "container" : "chest"));
-                BlockLocation drive = location(objectField(request, "drive"));
+                BlockLocation container = location(objectField(request, "container"));
+                BlockLocation meNode = location(objectField(request, "meNode"));
                 ResourceLocation item = resourceId(request, "item");
                 String direction = stringField(request, "direction");
                 boolean toMe = transferDirection(direction, "me", "Invalid ME transfer direction");
                 Integer slot = toMe ? coordinate(request, "sourceSlot")
                         : request.has("targetSlot") ? coordinate(request, "targetSlot") : null;
                 int amount = coordinate(request, "amount");
-                String token = stringField(request, "expectedSourceToken");
+                String token = optionalStringField(request, "expectedSourceToken");
                 yield onServerThread(server, () -> {
                     JsonObject result = MeOperations.transfer(
                             toMe ? ItemHandlerOperations.at(container.level(server), container.position, container.side)
                                     : ItemHandlerOperations.insertionTarget(container.level(server), container.position, container.side),
-                            drive.me(server), toMe, item, amount, slot, token);
+                            meNode.me(server), toMe, item, amount, slot, token);
                     LOGGER.info("Minecraft Automation MCP moved {} {} {} between container {} {} and ME node {} {}", amount, item,
-                            direction, container.dimension, container.position, drive.dimension, drive.position);
+                            direction, container.dimension, container.position, meNode.dimension, meNode.position);
                     return result;
                 });
             }
             case "transfer_me_fluid" -> {
                 requireAe2();
                 BlockLocation tank = location(objectField(request, "tank"));
-                BlockLocation drive = location(objectField(request, "drive"));
+                BlockLocation meNode = location(objectField(request, "meNode"));
                 ResourceLocation fluid = resourceId(request, "fluid");
                 String direction = stringField(request, "direction");
                 boolean toMe = transferDirection(direction, "me", "Invalid ME transfer direction");
                 int amount = coordinate(request, "amount");
-                String token = stringField(request, "expectedSourceToken");
+                String token = optionalStringField(request, "expectedSourceToken");
                 yield onServerThread(server, () -> {
                     JsonObject result = MeFluidOperations.transfer(
                             tank.level(server), tank.position, tank.side,
-                            drive.me(server),
+                            meNode.me(server),
                             toMe, fluid, amount, token);
-                    LOGGER.info("Minecraft Automation MCP moved {} mB of {} {} between tank {} {} and ME drive {} {}", amount, fluid,
-                            direction, tank.dimension, tank.position, drive.dimension, drive.position);
+                    LOGGER.info("Minecraft Automation MCP moved {} mB of {} {} between tank {} {} and ME node {} {}", amount, fluid,
+                            direction, tank.dimension, tank.position, meNode.dimension, meNode.position);
                     return result;
                 });
             }
             case "fill_me_fluid_bucket" -> {
                 requireAe2();
-                BlockLocation drive = location(objectField(request, "drive"));
+                BlockLocation meNode = location(objectField(request, "meNode"));
                 ResourceLocation fluid = resourceId(request, "fluid");
-                String fluidToken = stringField(request, "expectedFluidToken");
-                String bucketToken = stringField(request, "expectedBucketToken");
-                String expectedWorld = stringField(request, "expectedWorldFolder");
-                yield onServerThread(server, () -> {
-                    requireExpectedWorld(server, expectedWorld);
-                    return MeFluidOperations.fillBucket(drive.me(server), fluid, fluidToken, bucketToken);
-                });
+                String fluidToken = optionalStringField(request, "expectedFluidToken");
+                String bucketToken = optionalStringField(request, "expectedBucketToken");
+                yield onServerThread(server, () ->
+                        MeFluidOperations.fillBucket(meNode.me(server), fluid, fluidToken, bucketToken));
             }
             case "find_gt_recipes" -> {
                 requireGt();
@@ -549,14 +613,14 @@ public final class MinecraftAutomationBridge {
                 requireGt();
                 requireAe2();
                 BlockLocation controller = location(objectField(request, "controller"));
-                BlockLocation drive = location(objectField(request, "drive"));
+                BlockLocation meNode = location(objectField(request, "meNode"));
                 var parts = multiblockParts(request);
                 yield onServerThread(server, 25, () -> {
                     JsonObject result = GtMultiblockOperations.build(
                             controller.level(server), controller.position,
-                            drive.me(server), kind, previewIndex, parts);
+                            meNode.me(server), kind, previewIndex, parts);
                     LOGGER.info("Minecraft Automation MCP built {} at {} {} from ME {} {}", kind, controller.dimension,
-                            controller.position, drive.dimension, drive.position);
+                            controller.position, meNode.dimension, meNode.position);
                     return result;
                 });
             }
@@ -564,14 +628,14 @@ public final class MinecraftAutomationBridge {
                 requireGt();
                 requireAe2();
                 BlockLocation hatch = location(objectField(request, "hatch"));
-                BlockLocation drive = location(objectField(request, "drive"));
-                String token = stringField(request, "expectedSourceToken");
+                BlockLocation meNode = location(objectField(request, "meNode"));
+                String token = optionalStringField(request, "expectedSourceToken");
                 yield onServerThread(server, () -> {
                     JsonObject result = GtMachineOperations.serviceMaintenance(
                             hatch.level(server), hatch.position,
-                            drive.me(server), token);
+                            meNode.me(server), token);
                     LOGGER.info("Minecraft Automation MCP serviced GT maintenance hatch {} using {} duct tape from ME {}",
-                            hatch.position, result.get("tapeUsed").getAsInt(), drive.position);
+                            hatch.position, result.get("tapeUsed").getAsInt(), meNode.position);
                     return result;
                 });
             }
@@ -597,7 +661,7 @@ public final class MinecraftAutomationBridge {
         JsonObject result = new JsonObject();
         if (request.has("items")) {
             requireAe2();
-            BlockLocation drive = location(objectField(request, "drive"));
+            BlockLocation meNode = location(objectField(request, "meNode"));
             List<ResourceLocation> ids = new ArrayList<>();
             for (JsonElement entry : batchArray(request, "items", 128)) {
                 JsonObject item = new JsonObject();
@@ -605,7 +669,7 @@ public final class MinecraftAutomationBridge {
                 ids.add(resourceId(item, "id"));
             }
             try {
-                result.add("items", MeOperations.contents(drive.me(server), ids, AEItemKey.class, "item"));
+                result.add("items", MeOperations.contents(meNode.me(server), ids, AEItemKey.class, "item"));
             } catch (BridgeError exception) {
                 result.add("itemsError", error(exception.code(), exception.getMessage()));
             }
@@ -668,7 +732,9 @@ public final class MinecraftAutomationBridge {
     }
 
     private JsonObject runBatchWrite(MinecraftServer server, JsonObject request, Supplier<JsonObject> write) {
-        requireExpectedWorld(server, stringField(request, "expectedWorldFolder"));
+        if (!request.has("requestId")) {
+            return write.get();
+        }
         UUID id = UUID.fromString(stringField(request, "requestId"));
         BatchReceipt receipt = batchReceipts.get(id);
         if (receipt != null) {
@@ -695,23 +761,25 @@ public final class MinecraftAutomationBridge {
     }
 
     private static JsonObject transferMachineBatch(MinecraftServer server, JsonObject request) {
-        BlockLocation drive = location(objectField(request, "drive"));
+        BlockLocation meNode = location(objectField(request, "meNode"));
         List<MachineTransfer> transfers = new ArrayList<>();
-        for (JsonElement entry : batchArray(request, "transfers", 32)) {
+        for (JsonElement entry : batchArray(request, "transfers", Integer.MAX_VALUE)) {
             transfers.add(MachineTransfer.parse(batchObject(entry)));
         }
-        ServerLevel driveLevel = drive.level(server);
-        var grid = drive.me(server).grid();
-        var actor = MeOperations.playerAction(driveLevel);
+        var endpoint = meNode.me(server);
+        ServerLevel meLevel = endpoint.level();
+        var grid = endpoint.grid();
+        var actor = MeOperations.playerAction(meLevel);
         var storage = grid.getStorageService().getInventory();
         var initial = storage.getAvailableStacks();
-        AEItemKey[] sources = new AEItemKey[transfers.size()];
+        appeng.api.stacks.AEKey[] sources = new appeng.api.stacks.AEKey[transfers.size()];
         JsonObject[] sourceErrors = new JsonObject[transfers.size()];
         for (int index = 0; index < transfers.size(); index++) {
             MachineTransfer transfer = transfers.get(index);
             if (transfer.toMachine) {
                 try {
-                    sources[index] = MeOperations.resolveMeStack(initial, AEItemKey.class, transfer.item, transfer.token);
+                    Class<? extends appeng.api.stacks.AEKey> keyType = transfer.fluid ? AEFluidKey.class : AEItemKey.class;
+                    sources[index] = MeOperations.resolveMeStack(initial, keyType, transfer.resource, transfer.token);
                 } catch (BridgeError exception) {
                     sourceErrors[index] = error(exception.code(), exception.getMessage());
                 }
@@ -724,23 +792,29 @@ public final class MinecraftAutomationBridge {
             JsonObject row = itemLocation(transfer.site, transfer.label);
             row.addProperty("index", index);
             row.addProperty("direction", transfer.toMachine ? "to_machine" : "from_machine");
-            row.addProperty("item", transfer.item.toString());
-            row.addProperty("slot", transfer.slot);
+            row.addProperty(transfer.fluid ? "fluid" : "item", transfer.resource.toString());
+            if (!transfer.fluid && transfer.slot != null) {
+                row.addProperty("slot", transfer.slot);
+            }
             row.addProperty("requested", transfer.amount);
             if (sourceErrors[index] != null) {
                 row.add("error", sourceErrors[index]);
             } else {
                 try {
-                    AEItemKey source = sources[index];
-                    // A prior transfer in this batch can change the count of the same exact variant.
-                    String token = source == null ? transfer.token
-                            : MeOperations.meToken(source, MeOperations.count(storage, source));
+                    appeng.api.stacks.AEKey source = sources[index];
+                    String token = source == null ? transfer.token : MeOperations.meToken(source);
                     var site = transfer.site;
-                    var handler = transfer.toMachine
-                            ? ItemHandlerOperations.insertionTarget(site.level(server), site.position, site.side)
-                            : ItemHandlerOperations.at(site.level(server), site.position, site.side);
-                    row.add("transfer", MeOperations.transfer(handler, grid, actor, !transfer.toMachine,
-                            transfer.item, transfer.amount, transfer.slot, token));
+                    if (transfer.fluid) {
+                        row.add("transfer", MeFluidOperations.transfer(
+                                site.level(server), site.position, site.side,
+                                endpoint, !transfer.toMachine, transfer.resource, transfer.amount, token));
+                    } else {
+                        var handler = transfer.toMachine
+                                ? ItemHandlerOperations.insertionTarget(site.level(server), site.position, site.side)
+                                : ItemHandlerOperations.at(site.level(server), site.position, site.side);
+                        row.add("transfer", MeOperations.transfer(handler, grid, actor, !transfer.toMachine,
+                                transfer.resource, transfer.amount, transfer.slot, token));
+                    }
                 } catch (BridgeError exception) {
                     row.add("error", error(exception.code(), exception.getMessage()));
                 }
@@ -752,18 +826,30 @@ public final class MinecraftAutomationBridge {
         return result;
     }
 
-    private record MachineTransfer(BlockLocation site, String label, boolean toMachine, int slot,
-                                   ResourceLocation item, int amount, String token) {
+    private record MachineTransfer(BlockLocation site, String label, boolean toMachine, boolean fluid, Integer slot,
+                                   ResourceLocation resource, int amount, String token) {
         static MachineTransfer parse(JsonObject entry) {
             JsonObject machine = objectField(entry, "machine");
-            int slot = coordinate(entry, "slot");
+            boolean hasItem = entry.has("item");
+            boolean hasFluid = entry.has("fluid");
+            if (hasItem == hasFluid) {
+                throw new IllegalArgumentException("Specify either 'item' or 'fluid' for each batch transfer");
+            }
             int amount = coordinate(entry, "amount");
-            if (slot < 0 || amount < 1) {
-                throw new IllegalArgumentException("Choose a nonnegative slot and positive transfer amount");
+            if (amount < 1) {
+                throw new IllegalArgumentException("Choose a positive transfer amount");
+            }
+            Integer slot = null;
+            if (hasItem) {
+                slot = coordinate(entry, "slot");
+                if (slot < 0) {
+                    throw new IllegalArgumentException("Choose a nonnegative slot");
+                }
             }
             return new MachineTransfer(location(machine), legacyMachineLabel(machine),
                     transferDirection(stringField(entry, "direction"), "machine", "Invalid batch transfer direction"),
-                    slot, resourceId(entry, "item"), amount, stringField(entry, "expectedSourceToken"));
+                    hasFluid, slot, resourceId(entry, hasFluid ? "fluid" : "item"), amount,
+                    optionalStringField(entry, "expectedSourceToken"));
         }
 
     }
@@ -856,8 +942,58 @@ public final class MinecraftAutomationBridge {
         }
     }
 
+    private JsonObject reload(MinecraftServer server) {
+        if (lastReload != null && "running".equals(lastReload.get("state").getAsString())) {
+            throw new BridgeError("reload_in_progress", "Check lastReload in get_game_status before retrying");
+        }
+        JsonObject result = new JsonObject();
+        result.addProperty("state", "running");
+        result.addProperty("startedAt", java.time.Instant.now().toString());
+        lastReload = result;
+        long start = System.nanoTime();
+        try {
+            // Match ReloadCommand's pack discovery, including newly installed data packs.
+            var repository = server.getPackRepository();
+            var selected = new ArrayList<>(repository.getSelectedIds());
+            repository.reload();
+            var disabled = server.getWorldData().getDataConfiguration().dataPacks().getDisabled();
+            for (String id : repository.getAvailableIds()) {
+                if (!selected.contains(id) && !disabled.contains(id)) selected.add(id);
+            }
+            // 1.20.1 pumps pending tasks in reloadResources when called on the server thread.
+            server.reloadResources(selected).join();
+            result.addProperty("state", "completed");
+            if (ModList.get().isLoaded("kubejs")) {
+                addScriptDiagnostics(result);
+            }
+        } catch (RuntimeException failure) {
+            LOGGER.warn("Server resource reload failed", failure);
+            result.addProperty("state", "failed");
+            result.addProperty("error", "Resource reload failed. Check the server log.");
+        }
+        result.addProperty("elapsedMs", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
+        if (activeWorld != server) throw new BridgeError("world_changed", "The singleplayer world changed");
+        return result;
+    }
+
+    private static void addScriptDiagnostics(JsonObject result) {
+        // KubeJS is optional and can report script errors without failing the reload future.
+        try {
+            Class<?> type = Class.forName("dev.latvian.mods.kubejs.util.ConsoleJS");
+            Object console = type.getField("SERVER").get(null);
+            int errors = ((java.util.Collection<?>) type.getField("errors").get(console)).size();
+            int warnings = ((java.util.Collection<?>) type.getField("warnings").get(console)).size();
+            result.addProperty("kubejsErrors", errors);
+            result.addProperty("kubejsWarnings", warnings);
+            if (errors > 0) result.addProperty("state", "script_errors");
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            result.addProperty("kubejsDiagnostics", "unavailable");
+        }
+    }
+
     private JsonObject gameStatus(MinecraftServer server) {
         JsonObject status = new JsonObject();
+        if (server != null && lastReload != null) status.add("lastReload", lastReload.deepCopy());
         status.addProperty("instanceId", instanceId);
         status.addProperty("connected", true);
         status.addProperty("worldLoaded", server != null);
@@ -881,9 +1017,9 @@ public final class MinecraftAutomationBridge {
         return status;
     }
 
-    private JsonObject setWanderingTraderSpawning(MinecraftServer server, String expectedWorld, boolean enabled) {
-        if (server != activeWorld || !worldFolder(server).equals(expectedWorld)) {
-            throw new BridgeError("world_changed", "The loaded singleplayer save does not match expectedWorldFolder");
+    private JsonObject setWanderingTraderSpawning(MinecraftServer server, boolean enabled) {
+        if (server != activeWorld) {
+            throw new BridgeError("no_world", "Enter a singleplayer world first");
         }
         var rule = server.getGameRules().getRule(GameRules.RULE_DO_TRADER_SPAWNING);
         if (rule.get() != enabled) {
@@ -893,10 +1029,10 @@ public final class MinecraftAutomationBridge {
         return gameStatus(server);
     }
 
-    private JsonObject setOverworldChunksToPlains(MinecraftServer server, String expectedWorld,
+    private JsonObject setOverworldChunksToPlains(MinecraftServer server,
                                                  int minX, int maxX, int minZ, int maxZ) {
-        if (server != activeWorld || !worldFolder(server).equals(expectedWorld)) {
-            throw new BridgeError("world_changed", "The loaded singleplayer save does not match expectedWorldFolder");
+        if (server != activeWorld) {
+            throw new BridgeError("no_world", "Enter a singleplayer world first");
         }
         if (minX < -1875000 || maxX > 1874999 || minZ < -1875000 || maxZ > 1874999
                 || minX > maxX || minZ > maxZ || (long) (maxX - minX + 1) * (maxZ - minZ + 1) > 64) {
@@ -917,16 +1053,10 @@ public final class MinecraftAutomationBridge {
         }
         level.getChunkSource().chunkMap.resendBiomesForChunks(chunks);
         JsonObject result = new JsonObject();
-        result.addProperty("worldFolder", expectedWorld);
+        result.addProperty("worldFolder", worldFolder(server));
         result.addProperty("biome", "minecraft:plains");
         result.addProperty("chunksUpdated", chunks.size());
         return result;
-    }
-
-    private static void requireExpectedWorld(MinecraftServer server, String expectedWorld) {
-        if (!worldFolder(server).equals(expectedWorld)) {
-            throw new BridgeError("world_changed", "The loaded singleplayer save does not match expectedWorldFolder");
-        }
     }
 
     private static String worldFolder(MinecraftServer server) {
@@ -945,7 +1075,7 @@ public final class MinecraftAutomationBridge {
         return level;
     }
 
-    private static ServerLevel loadedLevel(MinecraftServer server, ResourceLocation dimension, BlockPos position) {
+    static ServerLevel loadedLevel(MinecraftServer server, ResourceLocation dimension, BlockPos position) {
         ServerLevel level = dimensionLevel(server, dimension);
         if (!level.isInWorldBounds(position)) {
             throw new BridgeError("out_of_bounds", "Position is outside world bounds");
@@ -998,8 +1128,7 @@ public final class MinecraftAutomationBridge {
         if (!expectedBlock.equals(actualBlock)) {
             throw new BridgeError("block_changed", "Expected " + expectedBlock + " but found " + actualBlock);
         }
-        if (state.isAir() || state.hasBlockEntity() || level.getBlockEntity(position) != null
-                || !state.getFluidState().isEmpty() || state.getDestroySpeed(level, position) < 0) {
+        if (state.isAir() || !state.getFluidState().isEmpty() || state.getDestroySpeed(level, position) < 0) {
             throw new BridgeError("block_not_removable", "The matched block cannot be removed by this tool");
         }
         if (!level.destroyBlock(position, true)) {
@@ -1109,13 +1238,6 @@ public final class MinecraftAutomationBridge {
         return inbound;
     }
 
-    private static JsonArray processingArray(JsonObject request, String field) {
-        if (!request.has(field) || !request.get(field).isJsonArray()) {
-            throw new IllegalArgumentException("Supply processing input and output arrays");
-        }
-        return request.getAsJsonArray(field);
-    }
-
     private static JsonArray craftingGrid(JsonObject request) {
         if (!request.has("grid") || !request.get("grid").isJsonArray()) {
             throw new IllegalArgumentException("Missing crafting grid");
@@ -1123,7 +1245,7 @@ public final class MinecraftAutomationBridge {
         return request.getAsJsonArray("grid");
     }
 
-    private static boolean booleanField(JsonObject data, String key) {
+    static boolean booleanField(JsonObject data, String key) {
         if (!data.has(key) || !data.get(key).isJsonPrimitive() || !data.getAsJsonPrimitive(key).isBoolean()) {
             throw new IllegalArgumentException("Missing boolean: " + key);
         }
@@ -1183,6 +1305,22 @@ public final class MinecraftAutomationBridge {
         return new BlockPos(coordinate(coordinates, "x"), coordinate(coordinates, "y"), coordinate(coordinates, "z"));
     }
 
+    static long positiveLongField(JsonObject data, String key) {
+        if (data == null || !data.has(key) || !data.get(key).isJsonPrimitive()
+                || !data.getAsJsonPrimitive(key).isNumber()) {
+            throw new IllegalArgumentException("Missing integer: " + key);
+        }
+        try {
+            long value = data.get(key).getAsBigDecimal().longValueExact();
+            if (value < 1) {
+                throw new IllegalArgumentException("Specify a positive integer: " + key);
+            }
+            return value;
+        } catch (ArithmeticException exception) {
+            throw new IllegalArgumentException("Invalid integer: " + key, exception);
+        }
+    }
+
     static int coordinate(JsonObject coordinates, String axis) {
         if (!coordinates.has(axis) || !coordinates.get(axis).isJsonPrimitive() ||
                 !coordinates.getAsJsonPrimitive(axis).isNumber()) {
@@ -1193,6 +1331,10 @@ public final class MinecraftAutomationBridge {
         } catch (ArithmeticException exception) {
             throw new IllegalArgumentException("Invalid coordinate: " + axis, exception);
         }
+    }
+
+    static String optionalStringField(JsonObject data, String key) {
+        return data != null && data.has(key) ? stringField(data, key) : null;
     }
 
     static String stringField(JsonObject data, String key) {
