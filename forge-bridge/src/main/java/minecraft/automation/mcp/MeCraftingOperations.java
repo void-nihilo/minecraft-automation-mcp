@@ -90,7 +90,7 @@ final class MeCraftingOperations {
                 row.addProperty("stackToken", ItemHandlerOperations.stackToken(stack));
                 IPatternDetails details = PatternDetailsHelper.decodePattern(stack, level);
                 row.addProperty("registered",
-                        MeNetworkOperations.isPatternRegistered(container, registeredDefinitions, details, level));
+                        MeNetworkOperations.isPatternRegistered(container, slot, registeredDefinitions, details, level));
                 if (details != null) {
                     row.add("pattern", patternSummary(details));
                 }

@@ -1,6 +1,6 @@
 modLoader="javafml"
 loaderVersion="[47,48)"
-license="All Rights Reserved"
+license="LicenseRef-MITNC-1.0"
 
 [[mods]]
 modId="minecraft_automation_mcp"

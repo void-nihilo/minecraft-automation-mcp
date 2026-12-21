@@ -8,6 +8,7 @@ import com.gregtechceu.gtceu.api.item.MetaMachineItem;
 import com.gregtechceu.gtceu.api.machine.MetaMachine;
 import minecraft.automation.mcp.MinecraftAutomationBridge.BridgeError;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
@@ -16,6 +17,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DirectionProperty;
 import net.minecraft.world.phys.AABB;
 import net.minecraftforge.fml.ModList;
 
@@ -24,7 +26,7 @@ final class MeBlockPlacementOperations {
     private MeBlockPlacementOperations() {}
 
     static JsonObject place(ServerLevel level, BlockPos target, MeOperations.Endpoint endpoint,
-                            ResourceLocation itemId, String expectedMeToken) {
+                            ResourceLocation itemId, String expectedMeToken, Direction facing) {
         requireTarget(level, target);
 
         var grid = endpoint.grid();
@@ -37,10 +39,10 @@ final class MeBlockPlacementOperations {
         }
 
         Block block = blockItem.getBlock();
-        BlockState state = block.defaultBlockState();
+        BlockState state = oriented(block.defaultBlockState(), facing);
         if (block == Blocks.AIR || state.isAir() || state.getBlock() != block
                 || !state.canSurvive(level, target)) {
-            throw new BridgeError("unsupported_block_state", "The BlockItem default state is not valid at the target");
+            throw new BridgeError("unsupported_block_state", "The requested BlockItem state is not valid at the target");
         }
         boolean gtLoaded = ModList.get().isLoaded("gtceu");
         boolean isGtMachine = gtLoaded && GtPlacementHelper.validateBeforePlace(block, stack);
@@ -55,7 +57,7 @@ final class MeBlockPlacementOperations {
             }
             if (!level.setBlock(target, state, Block.UPDATE_ALL)
                     || !level.getBlockState(target).equals(state)) {
-                throw new BridgeError("placement_failed", "The target did not retain the BlockItem default state");
+                throw new BridgeError("placement_failed", "The target did not retain the requested BlockItem state");
             }
             if (stack.hasTag()) {
                 BlockItem.updateCustomBlockEntityTag(level, null, target, stack);
@@ -88,6 +90,17 @@ final class MeBlockPlacementOperations {
         result.addProperty("blockState", state.toString());
         result.addProperty("gtMachineInitialized", isGtMachine);
         return result;
+    }
+
+    static BlockState oriented(BlockState state, Direction facing) {
+        if (facing == null) {
+            return state;
+        }
+        if (state.getBlock().getStateDefinition().getProperty("facing") instanceof DirectionProperty property
+                && property.getPossibleValues().contains(facing)) {
+            return state.setValue(property, facing);
+        }
+        throw new BridgeError("invalid_facing", "The block does not support that facing");
     }
 
     private static void requireTarget(ServerLevel level, BlockPos target) {

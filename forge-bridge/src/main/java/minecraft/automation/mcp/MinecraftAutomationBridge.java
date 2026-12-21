@@ -73,6 +73,7 @@ public final class MinecraftAutomationBridge {
     private final MeSpruceFarmOperations meSpruceFarm = new MeSpruceFarmOperations();
     private final Map<UUID, BatchReceipt> batchReceipts = new LinkedHashMap<>();
     private final String instanceId = UUID.randomUUID().toString();
+    private FissionTest[] fissionTests;
     private volatile MinecraftServer activeWorld;
     private JsonObject lastReload;
 
@@ -121,6 +122,7 @@ public final class MinecraftAutomationBridge {
 
     private void onServerTick(TickEvent.ServerTickEvent event) {
         if (event.phase == TickEvent.Phase.END && event.getServer() == activeWorld) {
+            if (fissionTests!=null) for(var test:fissionTests) test.tick();
             meCrafting.tick();
             treeFarm.tick(event.getServer());
             meSpruceFarm.tick(event.getServer());
@@ -129,6 +131,7 @@ public final class MinecraftAutomationBridge {
 
     private void onWorldStopping(ServerStoppingEvent event) {
         if (activeWorld == event.getServer()) {
+            fissionTests=null;
             activeWorld = null;
             lastReload = null;
             meCrafting.clear();
@@ -356,6 +359,14 @@ public final class MinecraftAutomationBridge {
                     return result;
                 });
             }
+            case "get_me_catalysts", "edit_me_catalysts" -> {
+                requireGt();
+                requireAe2();
+                BlockLocation site = location(request);
+                boolean edit = operation.equals("edit_me_catalysts");
+                yield onServerThread(server, () -> MeCatalystOperations.run(
+                        site.level(server), site.position, request, edit));
+            }
             case "get_me_stocking_hatch" -> {
                 requireGt();
                 requireAe2();
@@ -373,6 +384,12 @@ public final class MinecraftAutomationBridge {
                     LOGGER.info("Minecraft Automation MCP edited ME stocking hatch at {} {}", site.dimension, site.position);
                     return result;
                 });
+            }
+            case "get_me_storage_bus", "edit_me_storage_bus" -> {
+                requireAe2();
+                BlockLocation site = location(request);
+                yield onServerThread(server, () -> MeStorageBusOperations.access(
+                        site.level(server), site.position, site.side, operation.equals("edit_me_storage_bus") ? request : null));
             }
             case "get_me_level_emitter" -> {
                 requireAe2();
@@ -507,14 +524,23 @@ public final class MinecraftAutomationBridge {
                 yield onServerThread(server, () ->
                         HostInventoryOperations.transfer(server, meNode.me(server), slot, item, amount, token, toMe));
             }
+            case "set_gt_machine_facing" -> {
+                requireGt();
+                BlockLocation site = location(request);
+                ResourceLocation expected = resourceId(request, "expectedBlock");
+                Direction facing = side(request, "facing");
+                yield onServerThread(server, () ->
+                        GtMachineOperations.setFacing(site.level(server), site.position, expected, facing));
+            }
             case "place_block_from_me" -> {
+                Direction facing = optionalSide(request, "facing");
                 requireAe2();
                 BlockLocation site = location(request);
                 BlockLocation meNode = location(objectField(request, "meNode"));
                 ResourceLocation item = resourceId(request, "item");
                 String token = optionalStringField(request, "expectedSourceToken");
                 yield onServerThread(server, () ->
-                        MeBlockPlacementOperations.place(site.level(server), site.position, meNode.me(server), item, token));
+                        MeBlockPlacementOperations.place(site.level(server), site.position, meNode.me(server), item, token, facing));
             }
             case "install_gt_cover_from_me" -> {
                 requireAe2();
@@ -624,6 +650,28 @@ public final class MinecraftAutomationBridge {
                     return result;
                 });
             }
+            case "configure_gt_maintenance" -> {
+                requireGt();
+                ResourceLocation dimension = dimension(request);
+                var targets = new LinkedHashSet<BlockPos>();
+                for (JsonElement entry : batchArray(request, "positions", 64)) {
+                    if (!targets.add(coordinates(batchObject(entry)))) {
+                        throw new BridgeError("duplicate_position", "Each maintenance hatch must be unique");
+                    }
+                }
+                String mainframe = optionalStringField(request, "mainframe");
+                String token = optionalStringField(request, "expectedSourceToken");
+                Float multiplier = request.has("multiplier") ? request.get("multiplier").getAsFloat() : null;
+                if (mainframe != null) requireAe2();
+                if (request.has("meNode") != (mainframe != null) || token != null && mainframe == null) {
+                    throw new IllegalArgumentException("Supply meNode only and always with mainframe");
+                }
+                BlockLocation source = mainframe == null ? null : location(objectField(request, "meNode"));
+                yield onServerThread(server, () -> GtMaintenanceConfiguration.apply(
+                        targets.stream().map(pos -> GtMaintenanceConfiguration.inspect(
+                                loadedLevel(server, dimension, pos), pos)).toList(),
+                        multiplier, mainframe, source == null ? null : source.me(server), token));
+            }
             case "service_gt_maintenance" -> {
                 requireGt();
                 requireAe2();
@@ -636,6 +684,23 @@ public final class MinecraftAutomationBridge {
                             meNode.me(server), token);
                     LOGGER.info("Minecraft Automation MCP serviced GT maintenance hatch {} using {} duct tape from ME {}",
                             hatch.position, result.get("tapeUsed").getAsInt(), meNode.position);
+                    return result;
+                });
+            }
+            case "fission_test" -> {
+                requireGt();
+                String action=stringField(request,"action");
+                yield onCheatServerThread(server, permission, () -> {
+                    if (!"测试".equals(worldFolder(server))) throw new BridgeError("wrong_world","Only 测试");
+                    if (("build".equals(action) || "build_auto".equals(action)) && fissionTests==null) {
+                        fissionTests=FissionTest.build(server.overworld(), "build_auto".equals(action));
+                    }
+                    if (fissionTests==null) throw new BridgeError("not_built","Build fixtures first");
+                    if ("start".equals(action)) FissionTest.start(fissionTests);
+                    if ("stop".equals(action)) for(var test:fissionTests) test.stop("stopped");
+                    JsonObject result=new JsonObject();
+                    result.add("single",fissionTests[0].status());
+                    if (fissionTests.length>1) result.add("blueprint",fissionTests[1].status());
                     return result;
                 });
             }
@@ -1273,21 +1338,22 @@ public final class MinecraftAutomationBridge {
         return data.getAsJsonObject(key);
     }
 
-    private static Map<BlockPos, ResourceLocation> multiblockParts(JsonObject request) {
+    private static Map<BlockPos, GtMultiblockOperations.Part> multiblockParts(JsonObject request) {
         if (!request.has("parts")) {
             return Map.of();
         }
         if (!request.get("parts").isJsonArray() || request.getAsJsonArray("parts").size() > 128) {
             throw new BridgeError("invalid_parts", "Specify at most 128 part substitutions");
         }
-        var parts = new LinkedHashMap<BlockPos, ResourceLocation>();
+        var parts = new LinkedHashMap<BlockPos, GtMultiblockOperations.Part>();
         for (var element : request.getAsJsonArray("parts")) {
             if (!element.isJsonObject()) {
                 throw new BridgeError("invalid_part", "Provide an offset and block for each part");
             }
             var part = element.getAsJsonObject();
             BlockPos offset = coordinates(objectField(part, "offset"));
-            if (parts.putIfAbsent(offset, resourceId(part, "block")) != null) {
+            if (parts.putIfAbsent(offset, new GtMultiblockOperations.Part(
+                    resourceId(part, "block"), optionalSide(part, "facing"))) != null) {
                 throw new BridgeError("duplicate_part", "Choose distinct port offsets");
             }
         }

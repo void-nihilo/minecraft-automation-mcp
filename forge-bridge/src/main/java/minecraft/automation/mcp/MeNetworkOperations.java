@@ -158,7 +158,7 @@ final class MeNetworkOperations {
                 }
                 entry.addProperty("stackToken", ItemHandlerOperations.stackToken(stack));
                 entry.addProperty("registered",
-                        isPatternRegistered(device.patternContainer, registeredDefinitions, details, slotLevel));
+                        isPatternRegistered(device.patternContainer, slot, registeredDefinitions, details, slotLevel));
                 if (details != null) {
                     entry.add("pattern", describePattern(details));
                 }
@@ -314,7 +314,7 @@ final class MeNetworkOperations {
         int targetSlot = resolveAddSlot(patterns, encoded, requestedSlot);
         ItemStack remainder = patterns.insertItem(targetSlot, encoded.copy(), false);
         ItemStack installed = patterns.getStackInSlot(targetSlot);
-        boolean registered = craftingProvider != null && isRegistered(container, craftingProvider, details, level);
+        boolean registered = craftingProvider != null && isRegistered(container, targetSlot, craftingProvider, details, level);
         if (!remainder.isEmpty() || !ItemStack.matches(installed, encoded)
                 || (craftingProvider != null && !registered)) {
             rollbackSlot(patterns, targetSlot, ItemStack.EMPTY);
@@ -376,7 +376,7 @@ final class MeNetworkOperations {
 
         ItemStack remainder = patterns.insertItem(requestedSlot, encoded.copy(), false);
         ItemStack installed = patterns.getStackInSlot(requestedSlot);
-        boolean registered = craftingProvider != null && isRegistered(container, craftingProvider, details, level);
+        boolean registered = craftingProvider != null && isRegistered(container, requestedSlot, craftingProvider, details, level);
         if (!remainder.isEmpty() || !ItemStack.matches(installed, encoded)
                 || (craftingProvider != null && !registered)) {
             rollbackSlot(patterns, requestedSlot, oldStack);
@@ -892,10 +892,13 @@ final class MeNetworkOperations {
         return definitions;
     }
 
-    static boolean isPatternRegistered(PatternContainer container, Set<AEItemKey> registeredDefinitions,
+    static boolean isPatternRegistered(PatternContainer container, int slot, Set<AEItemKey> registeredDefinitions,
                                        IPatternDetails details, ServerLevel level) {
         if (details == null || registeredDefinitions.isEmpty()) {
             return false;
+        }
+        if (details instanceof AEProcessingPattern processing && GtlPatternRegistration.supports(container)) {
+            return GtlPatternRegistration.matches(container, slot, processing, registeredDefinitions);
         }
         AEItemKey direct = details.getDefinition();
         if (direct != null && registeredDefinitions.contains(direct)) {
@@ -908,12 +911,12 @@ final class MeNetworkOperations {
         return converted != null && registeredDefinitions.contains(converted);
     }
 
-    private static boolean isRegistered(PatternContainer container, ICraftingProvider provider,
+    private static boolean isRegistered(PatternContainer container, int slot, ICraftingProvider provider,
                                         IPatternDetails details, ServerLevel level) {
         if (provider == null || details == null) {
             return false;
         }
-        return isPatternRegistered(container, registeredDefinitions(provider), details, level);
+        return isPatternRegistered(container, slot, registeredDefinitions(provider), details, level);
     }
 
     private static boolean isMolecularAssemblerPatternContainer(PatternContainer container) {

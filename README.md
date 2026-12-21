@@ -85,7 +85,9 @@ allowTestBlockWrites=false
 | 重载当前存档的数据包、配方和 KubeJS 服务端脚本 | `reload`，无必填参数。返回耗时和可用的 KubeJS 错误、警告数量。出现 `script_errors` 时检查 `logs/kubejs/server.log`。超时后先查 `get_game_status` 的 `lastReload`。模组及启动脚本仍需重启游戏。 |
 | 读取方块状态 | `get_block` |
 | 设置流浪商人生成，或将指定主世界区块的生物群系改为平原 | `set_wandering_trader_spawning`、`set_overworld_chunks_to_plains` |
-| 从 ME 取用方块并放置到指定位置 | `place_block_from_me` |
+| 从 ME 取用方块并放置到指定位置 | `place_block_from_me` 可传 `facing` 指定方块支持的朝向，省略时沿用默认朝向。 |
+| 原地调整 GT 机器或仓的朝向 | `set_gt_machine_facing` 需要维度、坐标、`expectedBlock` 和 `facing`。方向可选 `up`、`down`、`north`、`south`、`west`、`east`。 |
+| 指定多方块部件朝向 | `get_gt_multiblock_layout` 和 `build_gt_multiblock_from_me` 的 `parts[]` 可传 `facing`，按预览坐标系指定，省略时沿用预览方向。 |
 | 按坐标拆除一个方块并正常掉落，要求存档及方块 ID 一致 | `remove_block` |
 | 临时加载已生成的区块，区块票在 2,400 游戏刻后自动到期 | `load_existing_chunks` |
 
@@ -101,6 +103,8 @@ allowTestBlockWrites=false
 | 查询主背包，在主背包和 ME 之间搬运物品 | `get_host_inventory`、`transfer_host_me_item` |
 
 `get_me_machine_snapshot` 一次最多查 128 种 ME 物品和 32 个 Forge 物品端点。`transfer_me_machine_batch` 按给定顺序批量搬运物品或流体。机器和容器只要开放 Forge 物品/流体接口，就用同一套工具。查询和转运使用同一侧的 `side` 与槽号，机器自己的进出规则仍会生效。
+
+查询已成型的 GT 电力多方块主机时，`state.machine.maxVoltage` 为主机配方电压。电压大于零时同时返回 `voltageTier` 和 `voltageTierName`（如 4、EV）。GTL 的 `inputVoltage` 包含安培数，判断配方能否运行时请看 `maxVoltage`。
 
 单台设备用 `get_container`。已有的原生状态（例如 GT 多方块成型状态、熔炉燃烧状态、AE2 压印进度）放在 `machine` 字段。给特定输入槽补料时可指定 `targetSlot`。流体收发用 `get_tank`、`transfer_fluid` 或 `transfer_me_fluid`。缺水保护仅适用于低压蒸汽固体燃料锅炉（`gtceu:lp_steam_solid_boiler`），单次和批量转运都会在写入前检查。
 
@@ -118,7 +122,9 @@ ME 工具通过 AE2 节点定位网络。`meNode` 参数或顶层坐标可填写
 | 查询单个样板供应器/总成的槽位与样板明细 | `get_me_pattern_provider` |
 | 按 ME 节点批量列出同网设备、全网样板及所属供应器/总成 | `list_me_network_devices`、`list_me_network_patterns` |
 | 直接批量新增、替换或删除供应器/总成内的样板（免消耗空白样板，支持物品与流体） | `edit_me_provider_patterns` |
+| 查询、存入或取回普通及超级 ME 样板总成的独立与共享催化剂（物品、流体） | `get_me_catalysts`、`edit_me_catalysts` |
 | 查询或直接编辑 ME 库存输入总成/总线/仓（槽位物品/流体配置、自动拉取模式、编程电路、隔离、同步偏移等） | `get_me_stocking_hatch`、`edit_me_stocking_hatch` |
+| 查询或替换 AE2 存储总线物品白名单 | `get_me_storage_bus`、`edit_me_storage_bus`。指定线缆坐标和总线所在面 `side`。写入时按槽位顺序传入当前 `expectedItems` 和目标 `items`，均为物品 ID 数组。空总线的预期列表填 `[]`。只支持从第 0 格连续排列的普通物品，不处理带 NBT、流体、反相卡或中间有空位的过滤配置。可选 `filterOnExtract`，省略时保留原设置。 |
 | 查询或直接编辑 ME 标准发信器（监控物品/流体、阈值、红石模式、模糊模式、合成发信开关等） | `get_me_level_emitter`、`edit_me_level_emitter` |
 | 查询可合成物品/流体，提交订单、列出全网合成 CPU 任务或取消任意任务 | `get_me_craftable`、`order_me_craft`、`list_me_crafting_cpus`、`get_me_craft_order`、`cancel_me_craft_order` |
 
@@ -132,6 +138,7 @@ AE2 订单默认由 AE2 发料，机器产物经配置好的回料路径回到 M
 | --- | --- |
 | 按物品或流体产物查找 GT 配方 | `find_gt_recipes` |
 | 配置机器、安装盖板和维修维护仓 | `configure_gt_machine`、`install_gt_cover_from_me`、`service_gt_maintenance` |
+| 批量读取或设置 GTL 可配置维护仓倍率、从 ME 插入主机 | `configure_gt_maintenance` |
 | 读取多方块图纸和材料、按图纸建造并检查现场方块 | `get_gt_multiblock_layout`、`build_gt_multiblock_from_me`、`check_multiblock_blocks` |
 
 `get_gt_multiblock_layout` 接受 GT 机器注册 ID、控制器方块 ID 或已放置控制器的坐标。工具读取 GTCEu 的结构预览，返回材料清单、相对坐标和完整方块 ID。读取和建造可以使用同一个结构 ID、从 0 开始的 `previewIndex` 和 `parts`，用料与指定预览一致。建造点需要空置且已加载，所需方块需要有可从 ME 扣除的物品。放置后由 GTCEu 校验结构。
@@ -139,6 +146,14 @@ AE2 订单默认由 AE2 发料，机器产物经配置好的回料路径回到 M
 `check_multiblock_blocks` 每次按一个维度检查最多 1,024 个绝对坐标，返回匹配数量、缺块、错块和不可读取的位置。使用相对布局核对现场时，先按控制器朝向换算坐标，再分批传入。
 
 `install_gt_cover_from_me` 使用盖板物品 ID、ME 来源校验值和安装面，按 GTCEu 的兼容规则检查和安装。安装面需要空置。
+
+### 样板总成催化剂
+
+使用总成的 `dimension` 和 `position`。所有槽位从 0 开始，物品按个数、流体按 mB 计。
+
+1. `get_me_catalysts` 默认列出所有非空催化剂。传 `scope=shared` 查询共享栏，或传 `scope=pattern` 和 `patternSlot` 查询指定样板的独立栏。指定栏位后默认返回空槽，可用 `includeEmpty=false` 隐藏。每个槽位返回 `slotToken`。
+2. `edit_me_catalysts` 使用相同的坐标和范围，另传 `kind`（`item` 或 `fluid`）、`slot` 和最新的 `expectedSlotToken`。其中 `slot` 是催化剂槽号，与样板编号 `patternSlot` 分开计算。
+3. `action=add` 从总成所在 ME 网络取出 `id` 和 `amount` 指定的材料。存在多种 NBT 时用 `meToken` 指定变体。独立栏需先装入样板。`action=remove` 将材料退回该网络，省略 `amount` 时退回整槽。替换时先退回，再用返回的 `after.slotToken` 存入。检查 `moved` 和 `after` 确认实际转移量，超时后重新查询。
 
 ### FTB 任务
 
@@ -169,3 +184,7 @@ AE2 订单默认由 AE2 发料，机器产物经配置好的回料路径回到 M
 ## 开发检查
 
 修改 MCP 工具时，同步更新 Mod 随附的 JSON 工具目录和 Forge 处理逻辑。在 `forge-bridge/` 下运行 `.\gradlew.bat build`。
+
+## 许可协议
+
+本项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)（`LicenseRef-MITNC-1.0`）。

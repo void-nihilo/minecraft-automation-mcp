@@ -13,6 +13,7 @@ import com.gregtechceu.gtceu.api.registry.GTRegistries;
 import com.lowdragmc.lowdraglib.utils.BlockInfo;
 import minecraft.automation.mcp.MinecraftAutomationBridge.BridgeError;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
@@ -31,7 +32,9 @@ import java.util.Map;
 final class GtMultiblockOperations {
     private GtMultiblockOperations() {}
 
-    static JsonObject layout(ResourceLocation id, int previewIndex, Map<BlockPos, ResourceLocation> parts) {
+    record Part(ResourceLocation block, Direction facing) {}
+
+    static JsonObject layout(ResourceLocation id, int previewIndex, Map<BlockPos, Part> parts) {
         return layout(registeredMultiblock(id), previewIndex, parts);
     }
 
@@ -47,7 +50,7 @@ final class GtMultiblockOperations {
     }
 
     static JsonObject layout(ServerLevel level, BlockPos position, int previewIndex,
-                             Map<BlockPos, ResourceLocation> parts) {
+                             Map<BlockPos, Part> parts) {
         BlockState state = level.getBlockState(position);
         if (!(state.getBlock() instanceof IMachineBlock machine)
                 || !(machine.getDefinition() instanceof MultiblockMachineDefinition definition)) {
@@ -62,7 +65,7 @@ final class GtMultiblockOperations {
     }
 
     private static JsonObject layout(MultiblockMachineDefinition definition, int previewIndex,
-                                     Map<BlockPos, ResourceLocation> parts) {
+                                     Map<BlockPos, Part> parts) {
         var previews = definition.getMatchingShapes();
         var shape = withParts(previewPlacements(definition, previews, previewIndex), parts);
         var materialCounts = new LinkedHashMap<ResourceLocation, Integer>();
@@ -77,6 +80,9 @@ final class GtMultiblockOperations {
             JsonObject cell = new JsonObject();
             cell.add("offset", MinecraftAutomationBridge.positionJson(offset));
             cell.addProperty("block", blockId.toString());
+            if (parts.containsKey(offset) && parts.get(offset).facing() != null) {
+                cell.addProperty("facing", parts.get(offset).facing().getSerializedName());
+            }
             cells.add(cell);
             if (offset.equals(BlockPos.ZERO) && block instanceof IMachineBlock machine) {
                 var facing = machine.getRotationState().property;
@@ -114,7 +120,7 @@ final class GtMultiblockOperations {
 
     static JsonObject build(ServerLevel level, BlockPos controllerPosition,
                             MeOperations.Endpoint endpoint, ResourceLocation id,
-                            int previewIndex, Map<BlockPos, ResourceLocation> parts) {
+                            int previewIndex, Map<BlockPos, Part> parts) {
         var definition = registeredMultiblock(id);
         var shape = withParts(previewPlacements(definition, definition.getMatchingShapes(), previewIndex), parts);
         for (Placement placement : shape) {
@@ -235,21 +241,22 @@ final class GtMultiblockOperations {
         return result;
     }
 
-    private static List<Placement> withParts(List<Placement> shape, Map<BlockPos, ResourceLocation> parts) {
+    private static List<Placement> withParts(List<Placement> shape, Map<BlockPos, Part> parts) {
         if (parts.isEmpty()) {
             return shape;
         }
         var pending = new LinkedHashMap<>(parts);
         var result = new ArrayList<Placement>(shape.size());
         for (Placement original : shape) {
-            ResourceLocation id = pending.remove(original.offset);
-            if (id == null) {
+            Part part = pending.remove(original.offset);
+            if (part == null) {
                 result.add(original);
                 continue;
             }
             if (original.offset.equals(BlockPos.ZERO) || original.state.isAir()) {
                 throw new BridgeError("invalid_part_offset", "Choose a non-air preview position other than the controller");
             }
+            ResourceLocation id = part.block();
             if (!ForgeRegistries.BLOCKS.containsKey(id)) {
                 throw new BridgeError("unknown_part", "No registered block for " + id);
             }
@@ -264,7 +271,7 @@ final class GtMultiblockOperations {
                     target = target.setValue(facing, original.state.getValue(facing));
                 }
             }
-            result.add(new Placement(original.offset, target));
+            result.add(new Placement(original.offset, MeBlockPlacementOperations.oriented(target, part.facing())));
         }
         if (!pending.isEmpty()) {
             throw new BridgeError("invalid_part_offset", "A part offset is outside the preview");

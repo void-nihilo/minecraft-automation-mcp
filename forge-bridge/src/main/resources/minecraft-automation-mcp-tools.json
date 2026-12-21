@@ -1,6 +1,21 @@
 {
   "tools": [
     {
+      "name": "fission_test",
+      "description": "In 测试 only, build two fixed GT fission test rigs or one automatic-maintenance rig (build_auto) on empty sites, run finite quad MOX batches with creative utilities, inspect metrics or stop. Requires allowTestFixtures.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {"type":"string","enum":["build","build_auto","start","status","stop"]},
+          "instanceId": {"type":"string"}
+        },
+        "required": ["action"],
+        "additionalProperties": false
+      },
+      "annotations": {"destructiveHint": true, "openWorldHint": false},
+      "execution": {"taskSupport": "forbidden"}
+    },
+    {
       "name": "list_game_instances",
       "description": "Return the Minecraft instance served by this MCP endpoint and its world status.",
       "inputSchema": {
@@ -195,10 +210,11 @@
     },
     {
       "name": "place_block_from_me",
-      "description": "Withdraw one BlockItem from ME and place it at a loaded air position (supports blocks with NBT and does not require GTCEu or a solid floor). Optional expectedSourceToken selects a specific NBT variant when multiple exist in ME.",
+      "description": "Withdraw one BlockItem from ME and place it at a loaded air position (supports blocks with NBT and does not require GTCEu or a solid floor). Optional facing sets a supported block direction. Optional expectedSourceToken selects a specific NBT variant when multiple exist in ME.",
       "inputSchema": {
         "type": "object",
         "properties": {
+          "facing": {"type":"string","enum":["down","up","north","south","west","east"]},
           "dimension": {
             "type": "string",
             "minLength": 1
@@ -301,6 +317,68 @@
       },
       "annotations": {
         "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "set_gt_machine_facing",
+      "description": "Rotate a loaded GT machine or hatch in place after checking its registered block ID. Preserves the machine and contents.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "facing": {"type":"string","enum":["down","up","north","south","west","east"]},
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "z": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ]
+          },
+          "expectedBlock": {
+            "type": "string",
+            "minLength": 1
+          },
+          "instanceId": {
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        },
+        "required": [
+          "dimension",
+          "position",
+          "expectedBlock",
+          "facing"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "destructiveHint": true,
         "openWorldHint": false
       },
       "execution": {
@@ -1181,7 +1259,7 @@
     },
     {
       "name": "get_me_machine_snapshot",
-      "description": "Read ME items and Forge item slots for a list of machines or containers in one snapshot. Returns source tokens. Supply an AE2 node as drive when querying ME items.",
+      "description": "Read ME items and Forge item slots for machines or containers. Returns source tokens. Supply meNode for ME items. For formed GT electric multiblocks use state.machine.maxVoltage and voltageTierName for recipe voltage. In GTL inputVoltage includes amperage.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3036,6 +3114,194 @@
       }
     },
     {
+      "name": "get_me_catalysts",
+      "description": "Read GTL ME pattern buffer or super pattern buffer item and fluid catalyst slots. Default all returns occupied slots. Select scope shared or specify patternSlot to include empty slots and get edit tokens. Indices are zero-based.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "z": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ],
+            "additionalProperties": false
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "all",
+              "shared",
+              "pattern"
+            ]
+          },
+          "patternSlot": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Zero-based pattern index, only for pattern scope."
+          },
+          "includeEmpty": {
+            "type": "boolean",
+            "description": "Defaults to true for one scope, false for all."
+          },
+          "instanceId": {
+            "type": "string",
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided."
+          }
+        },
+        "required": [
+          "dimension",
+          "position"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "edit_me_catalysts",
+      "description": "Transfer real item or fluid catalysts between a GTL ME pattern buffer (including super) and its own powered ME network. Read the target slot first. Use scope pattern with patternSlot or shared without it. Add requires id and amount; remove omits id and meToken and defaults to the entire slot.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "z": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ],
+            "additionalProperties": false
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "shared",
+              "pattern"
+            ]
+          },
+          "patternSlot": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Zero-based pattern index, only for pattern scope."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "item",
+              "fluid"
+            ]
+          },
+          "slot": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Zero-based catalyst item slot or fluid tank within the selected scope."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "add",
+              "remove"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "For add only: registry ID."
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "Items or mB."
+          },
+          "meToken": {
+            "type": "string",
+            "description": "Optional ME variant token for add."
+          },
+          "expectedSlotToken": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Latest slotToken from get_me_catalysts."
+          },
+          "instanceId": {
+            "type": "string",
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided."
+          }
+        },
+        "required": [
+          "dimension",
+          "position",
+          "scope",
+          "kind",
+          "slot",
+          "action",
+          "expectedSlotToken"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
       "name": "get_me_stocking_hatch",
       "description": "Read an ME stocking input hatch/bus/dual hatch (such as gtceu:me_dual_hatch_stock_part_machine, gtceu:me_stocking_input_bus, gtceu:me_stocking_input_hatch, or gtceu:me_stocking_pattern_buffer), including its configured item/fluid slots, synced stock amounts, autoPullMode, workingEnabled, circuit, distinct mode, and syncOffset.",
       "inputSchema": {
@@ -3218,6 +3484,166 @@
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
       "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_me_storage_bus",
+      "description": "Read the ME storage bus filter on a cable face, enabled capacity, inversion and extract filtering.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "z": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ]
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "down",
+              "up",
+              "north",
+              "south",
+              "west",
+              "east"
+            ]
+          },
+          "instanceId": {
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        },
+        "required": [
+          "dimension",
+          "position",
+          "side"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "edit_me_storage_bus",
+      "description": "Replace the contiguous plain-item whitelist on an AE2 storage bus. Supply the current ordered expectedItems (empty array for an empty bus) and new ordered items. Rejects changed, sparse or inverted filters. Optionally set filterOnExtract.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "z": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ]
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "down",
+              "up",
+              "north",
+              "south",
+              "west",
+              "east"
+            ]
+          },
+          "instanceId": {
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          },
+          "expectedItems": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 63,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9_.-]+:[a-z0-9_./-]+$"
+            }
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 63,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9_.-]+:[a-z0-9_./-]+$"
+            }
+          },
+          "filterOnExtract": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "dimension",
+          "position",
+          "side",
+          "expectedItems",
+          "items"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": false
@@ -4021,6 +4447,119 @@
       }
     },
     {
+      "name": "configure_gt_maintenance",
+      "description": "Read GTL configurable maintenance hatches at 1-64 positions in one dimension. Omit multiplier and mainframe for read-only. Optionally set duration multiplier and/or install one matching mainframe per empty slot from meNode. Existing matching frames are reused, different frames rejected. Returns verified settings and limits.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "positions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "integer",
+                  "minimum": -2147483648,
+                  "maximum": 2147483647
+                },
+                "y": {
+                  "type": "integer",
+                  "minimum": -2147483648,
+                  "maximum": 2147483647
+                },
+                "z": {
+                  "type": "integer",
+                  "minimum": -2147483648,
+                  "maximum": 2147483647
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "z"
+              ]
+            }
+          },
+          "multiplier": {
+            "type": "number",
+            "minimum": 0.05,
+            "maximum": 25
+          },
+          "mainframe": {
+            "type": "string",
+            "enum": [
+              "kubejs:bioware_mainframe",
+              "kubejs:cosmic_mainframe",
+              "kubejs:suprachronal_mainframe_complex"
+            ]
+          },
+          "meNode": {
+            "type": "object",
+            "properties": {
+              "dimension": {
+                "type": "string",
+                "minLength": 1
+              },
+              "position": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647
+                  },
+                  "z": {
+                    "type": "integer",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "z"
+                ]
+              },
+              "side": {
+                "type": "string",
+                "enum": [
+                  "down",
+                  "up",
+                  "north",
+                  "south",
+                  "west",
+                  "east"
+                ]
+              }
+            },
+            "required": [
+              "dimension",
+              "position"
+            ]
+          },
+          "expectedSourceToken": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "dimension",
+          "positions"
+        ]
+      }
+    },
+    {
       "name": "service_gt_maintenance",
       "description": "Use one real duct tape from ME to repair a GT maintenance hatch through GT's native repair API.",
       "inputSchema": {
@@ -4196,6 +4735,7 @@
             "items": {
               "type": "object",
               "properties": {
+                "facing": {"type":"string","enum":["down","up","north","south","west","east"]},
                 "offset": {
                   "type": "object",
                   "properties": {
@@ -4356,6 +4896,7 @@
             "items": {
               "type": "object",
               "properties": {
+                "facing": {"type":"string","enum":["down","up","north","south","west","east"]},
                 "offset": {
                   "type": "object",
                   "properties": {

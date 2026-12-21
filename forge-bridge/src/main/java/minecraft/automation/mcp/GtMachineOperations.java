@@ -5,6 +5,7 @@ import appeng.api.stacks.AEItemKey;
 import com.google.common.hash.Hashing;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.gregtechceu.gtceu.api.GTValues;
 import com.gregtechceu.gtceu.api.capability.IEnergyContainer;
 import com.gregtechceu.gtceu.api.capability.recipe.EURecipeCapability;
 import com.gregtechceu.gtceu.api.machine.MetaMachine;
@@ -27,9 +28,11 @@ import com.gregtechceu.gtceu.api.machine.trait.RecipeLogic;
 import com.gregtechceu.gtceu.api.recipe.GTRecipeType;
 import com.gregtechceu.gtceu.common.machine.multiblock.primitive.PrimitiveWorkableMachine;
 import com.gregtechceu.gtceu.common.item.IntCircuitBehaviour;
+import com.gregtechceu.gtceu.utils.GTUtil;
 import com.lowdragmc.lowdraglib.side.item.IItemTransfer;
 import minecraft.automation.mcp.MinecraftAutomationBridge.BridgeError;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -40,6 +43,32 @@ import java.nio.charset.StandardCharsets;
 
 final class GtMachineOperations {
     private GtMachineOperations() {}
+
+    static JsonObject setFacing(ServerLevel level, BlockPos pos, ResourceLocation expected, Direction facing) {
+        if (!expected.equals(ForgeRegistries.BLOCKS.getKey(level.getBlockState(pos).getBlock()))) {
+            throw new BridgeError("block_mismatch", "The block at the target has changed");
+        }
+        MetaMachine machine = MetaMachine.getMachine(level, pos);
+        if (machine == null || !machine.hasFrontFacing()) {
+            throw new BridgeError("invalid_facing", "Expected a GT machine with a front face");
+        }
+        Direction previous = machine.getFrontFacing();
+        if (previous != facing && !machine.isFacingValid(facing)) {
+            throw new BridgeError("invalid_facing", "This GT machine does not support the requested direction");
+        }
+        if (previous != facing) {
+            machine.setFrontFacing(facing);
+        }
+        if (MetaMachine.getMachine(level, pos) != machine || machine.getFrontFacing() != facing) {
+            throw new BridgeError("rotation_failed", "The machine did not retain the requested facing");
+        }
+        JsonObject result = new JsonObject();
+        result.add("position", MinecraftAutomationBridge.positionJson(pos));
+        result.addProperty("block", expected.toString());
+        result.addProperty("previousFacing", previous.getSerializedName());
+        result.addProperty("facing", facing.getSerializedName());
+        return result;
+    }
 
     static JsonObject inspect(ServerLevel level, BlockPos position) {
         MetaMachine machine = MetaMachine.getMachine(level, position);
@@ -77,6 +106,14 @@ final class GtMachineOperations {
         }
         if (machine instanceof WorkableElectricMultiblockMachine electric && electric.isFormed()) {
             describeEnergy(result, electric.getEnergyContainer());
+            // GTL aggregates amperage into inputVoltage. Use the controller's recipe voltage.
+            long maxVoltage = electric.getMaxVoltage();
+            result.addProperty("maxVoltage", maxVoltage);
+            if (maxVoltage > 0) {
+                int tier = GTUtil.getFloorTierByVoltage(maxVoltage);
+                result.addProperty("voltageTier", tier);
+                result.addProperty("voltageTierName", GTValues.VN[tier]);
+            }
         }
         if (machine instanceof EnergyHatchPartMachine hatch) {
             describeEnergy(result, hatch.energyContainer);
