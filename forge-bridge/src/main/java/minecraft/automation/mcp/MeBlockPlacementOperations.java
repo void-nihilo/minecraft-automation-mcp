@@ -49,6 +49,7 @@ final class MeBlockPlacementOperations {
 
         long before = MeOperations.count(storage, key);
         MeOperations.requireWithdrawal(grid, storage, actor, key, 1);
+        JsonObject binding = null;
         long taken = 0;
         try {
             taken = MeOperations.mutateMe(grid, storage, actor, key, 1, false, Actionable.MODULATE);
@@ -63,7 +64,7 @@ final class MeBlockPlacementOperations {
                 BlockItem.updateCustomBlockEntityTag(level, null, target, stack);
             }
             if (isGtMachine) {
-                GtPlacementHelper.verifyInitialized(level, target);
+                binding = GtPlacementHelper.initialize(level, target);
             }
         } catch (RuntimeException failure) {
             try {
@@ -88,6 +89,7 @@ final class MeBlockPlacementOperations {
         result.addProperty("meAfter", MeOperations.count(storage, key));
         result.add("position", MinecraftAutomationBridge.positionJson(target));
         result.addProperty("blockState", state.toString());
+        if (binding != null) result.add("hostBinding", binding);
         result.addProperty("gtMachineInitialized", isGtMachine);
         return result;
     }
@@ -127,11 +129,13 @@ final class MeBlockPlacementOperations {
             return false;
         }
 
-        static void verifyInitialized(ServerLevel level, BlockPos target) {
-            if (MetaMachine.getMachine(level, target) == null) {
+        static JsonObject initialize(ServerLevel level, BlockPos target) {
+            MetaMachine machine = MetaMachine.getMachine(level, target);
+            if (machine == null) {
                 throw new BridgeError("machine_initialization_failed",
                         "The GT machine block entity did not initialize from its default state");
             }
+            return GtMachineSettings.ownership(level, machine, true);
         }
     }
 }

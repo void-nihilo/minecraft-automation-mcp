@@ -26,8 +26,16 @@ import java.util.List;
 final class ItemHandlerOperations {
     private ItemHandlerOperations() {}
 
+    static boolean isVirtualSupplier(ServerLevel level, BlockPos pos) {
+        return "gtceu:virtual_ingredient_supply_machine".equals(
+                String.valueOf(ForgeRegistries.BLOCKS.getKey(level.getBlockState(pos).getBlock())));
+    }
+
     static IItemHandler insertionTarget(ServerLevel level, BlockPos position, Direction side) {
         if (ModList.get().isLoaded("gtceu")) {
+            if (isVirtualSupplier(level, position)) {
+                throw new BridgeError("unsupported_target", "Use transfer_me_item for irreversible virtual supply");
+            }
             GtBoilerProtection.beforeItemInsertion(level, position);
         }
         return at(level, position, side);

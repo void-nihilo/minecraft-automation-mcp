@@ -1,0 +1,7 @@
+{
+  "sidebar_button.minecraft_automation_mcp.marker_board": "AI 标记画板",
+  "sidebar_button.minecraft_automation_mcp.marker_board.tooltip": "独立区块涂选与机器标记画板（供 AI 读取）",
+  "key.categories.minecraft_automation_mcp": "AI 标记画板",
+  "key.minecraft_automation_mcp.open_board": "打开 AI 标记画板",
+  "key.minecraft_automation_mcp.mark_block": "标记准星指向的机器/方块"
+}

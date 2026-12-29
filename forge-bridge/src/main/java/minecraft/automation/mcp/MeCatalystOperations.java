@@ -123,17 +123,23 @@ final class MeCatalystOperations {
             MetaMachine machine = MetaMachine.getMachine(level, pos);
             if (machine instanceof PatternContainer container) {
                 for (Class<?> cls = machine.getClass(); cls != null; cls = cls.getSuperclass()) {
-                    if (!BUFFER.equals(cls.getName())) continue;
+                    boolean legacy = cls.getName().equals("com.gregtechceu.gtceu.integration.ae2.machine.MEPatternBufferPartMachine");
+                    boolean sharedOnly = legacy || cls.getName().equals(BUFFER + "Base");
+                    if (!sharedOnly && !BUFFER.equals(cls.getName())) continue;
                     try {
                         String id = level.dimension().location() + ":" + pos.asLong() + ":" + machine.getClass().getName();
-                        Slots shared = new Slots((IItemTransfer) cls.getMethod("getSharedCatalystInventory").invoke(machine),
-                                (IFluidTransfer) cls.getMethod("getSharedCatalystTank").invoke(machine), -1, id);
+                        Slots shared = new Slots((IItemTransfer) cls.getMethod(legacy ? "getShareInventory" : "getSharedCatalystInventory").invoke(machine),
+                                (IFluidTransfer) cls.getMethod(legacy ? "getShareTank" : "getSharedCatalystTank").invoke(machine), -1, id);
+                        if (sharedOnly) return new Buffer(machine, container, shared, new IItemTransfer[0], new IFluidTransfer[0], id);
                         IItemTransfer[] items = (IItemTransfer[]) field(cls, machine, "catalystItems");
                         IFluidTransfer[] fluids = (IFluidTransfer[]) field(cls, machine, "catalystFluids");
-                        if (items.length != fluids.length || items.length != container.getTerminalPatternInventory().size()) {
-                            throw new BridgeError("unsupported_buffer", "Catalyst and pattern slot counts differ");
+                        // GTL reserves storage for the maximum multiplier even at lower configured capacities.
+                        int visible = container.getTerminalPatternInventory().size();
+                        if (items.length < visible || fluids.length < visible) {
+                            throw new BridgeError("unsupported_buffer", "Missing catalyst handlers for visible patterns");
                         }
-                        return new Buffer(machine, container, shared, items, fluids, id);
+                        return new Buffer(machine, container, shared, java.util.Arrays.copyOf(items, visible),
+                                java.util.Arrays.copyOf(fluids, visible), id);
                     } catch (ReflectiveOperationException | ClassCastException e) {
                         throw new BridgeError("unsupported_buffer", "This GTL version does not expose compatible catalyst slots");
                     }

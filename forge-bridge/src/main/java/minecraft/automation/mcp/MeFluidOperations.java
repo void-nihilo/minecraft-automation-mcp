@@ -27,6 +27,10 @@ final class MeFluidOperations {
         if (amount < 1) {
             throw new BridgeError("invalid_transfer", "Specify a positive transfer amount in mB");
         }
+        if (!toMe && ItemHandlerOperations.isVirtualSupplier(tankLevel, tankPosition)) {
+            return VirtualSupply.fluid(tankLevel, tankPosition, tankSide, endpoint.grid(),
+                    MeOperations.playerAction(endpoint.level()), fluidId, amount, expectedSourceToken);
+        }
         var tank = toMe ? TankOperations.tankAt(tankLevel, tankPosition, tankSide)
                 : TankOperations.fillingTarget(tankLevel, tankPosition, tankSide);
         var tankBalances = TankOperations.balances(tank);

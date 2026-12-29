@@ -166,6 +166,7 @@ final class GtMultiblockOperations {
                 if (!level.setBlock(at, placement.state, Block.UPDATE_ALL) || !level.getBlockState(at).equals(placement.state)) {
                     throw new BridgeError("placement_failed", "GT multiblock block did not retain its state: " + at);
                 }
+                GtMachineSettings.ownership(level, MetaMachine.getMachine(level, at), true);
             }
             if (!(MetaMachine.getMachine(level, controllerPosition) instanceof MultiblockControllerMachine controller)
                     || !controller.checkPatternWithLock()) {

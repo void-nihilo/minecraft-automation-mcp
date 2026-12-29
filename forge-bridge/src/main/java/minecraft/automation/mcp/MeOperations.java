@@ -35,6 +35,26 @@ import java.util.function.IntConsumer;
 final class MeOperations {
     private MeOperations() {}
 
+    static JsonObject creativeGive(Endpoint endpoint, String kind, ResourceLocation id, long amount) {
+        AEKey key = switch (kind) {
+            case "item" -> AEItemKey.of(MeNetworkOperations.resolveItem(id), null);
+            case "fluid" -> AEFluidKey.of(MeNetworkOperations.resolveFluid(id), null);
+            default -> throw new IllegalArgumentException("Choose item or fluid");
+        };
+        MEStorage storage = endpoint.grid().getStorageService().getInventory();
+        IActionSource actor = IActionSource.empty();
+        if (storage.insert(key, amount, Actionable.SIMULATE, actor) != amount)
+            throw new BridgeError("me_transfer_refused", "ME cannot accept the full amount");
+        long accepted = storage.insert(key, amount, Actionable.MODULATE, actor);
+        JsonObject result = new JsonObject();
+        result.addProperty("kind", kind);
+        result.addProperty("id", id.toString());
+        result.addProperty("requested", amount);
+        result.addProperty("accepted", accepted);
+        result.addProperty("complete", accepted == amount);
+        return result;
+    }
+
     static JsonObject contents(Endpoint endpoint, ResourceLocation id,
                                Class<? extends AEKey> type, String field) {
         return contents(endpoint, List.of(id), type, field).get(0).getAsJsonObject();
@@ -173,8 +193,14 @@ final class MeOperations {
         if (pattern != null) row.add("pattern", pattern);
     }
 
-    static JsonObject transfer(IItemHandler handler, Endpoint endpoint, boolean toMe, ResourceLocation itemId,
-                               int amount, Integer slot, String expectedSourceToken) {
+    static JsonObject transfer(ServerLevel level, BlockPos pos, Direction side, Endpoint endpoint,
+                               boolean toMe, ResourceLocation itemId, int amount, Integer slot, String expectedSourceToken) {
+        if (!toMe && ItemHandlerOperations.isVirtualSupplier(level, pos)) {
+            return VirtualSupply.item(level, pos, side, endpoint.grid(), playerAction(endpoint.level),
+                    itemId, amount, slot, expectedSourceToken);
+        }
+        var handler = toMe ? ItemHandlerOperations.at(level, pos, side)
+                : ItemHandlerOperations.insertionTarget(level, pos, side);
         return transfer(handler, endpoint.grid(), playerAction(endpoint.level),
                 toMe, itemId, amount, slot, expectedSourceToken);
     }

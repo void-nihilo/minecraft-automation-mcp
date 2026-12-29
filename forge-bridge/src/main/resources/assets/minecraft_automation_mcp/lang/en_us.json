@@ -1,0 +1,7 @@
+{
+  "sidebar_button.minecraft_automation_mcp.marker_board": "AI Marker Board",
+  "sidebar_button.minecraft_automation_mcp.marker_board.tooltip": "Independent chunk & machine marker board for AI",
+  "key.categories.minecraft_automation_mcp": "AI Marker Board",
+  "key.minecraft_automation_mcp.open_board": "Open AI Marker Board",
+  "key.minecraft_automation_mcp.mark_block": "Mark Target Machine/Block"
+}

@@ -947,7 +947,7 @@ final class MeNetworkOperations {
         }
     }
 
-    private static Item resolveItem(ResourceLocation id) {
+    static Item resolveItem(ResourceLocation id) {
         Item item = ForgeRegistries.ITEMS.getValue(id);
         if (item == null || item == Items.AIR) {
             throw new BridgeError("unknown_item", "Unknown item: " + id);
@@ -955,7 +955,7 @@ final class MeNetworkOperations {
         return item;
     }
 
-    private static Fluid resolveFluid(ResourceLocation id) {
+    static Fluid resolveFluid(ResourceLocation id) {
         Fluid fluid = ForgeRegistries.FLUIDS.getValue(id);
         if (fluid == null || fluid == Fluids.EMPTY) {
             throw new BridgeError("unknown_fluid", "Unknown fluid: " + id);

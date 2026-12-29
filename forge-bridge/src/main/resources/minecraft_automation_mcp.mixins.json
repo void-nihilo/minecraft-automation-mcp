@@ -3,6 +3,7 @@
   "minVersion": "0.8",
   "package": "minecraft.automation.mcp.mixin",
   "compatibilityLevel": "JAVA_17",
+  "mixins": ["BlockTickMixin"],
   "client": ["BackgroundWindowMixin", "BackgroundClientMixin", "BackgroundMouseMixin", "BackgroundModernUiMixin"],
   "injectors": { "defaultRequire": 1 }
 }

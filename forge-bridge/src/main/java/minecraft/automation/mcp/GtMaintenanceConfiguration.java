@@ -33,8 +33,36 @@ final class GtMaintenanceConfiguration {
         };
     }
 
+    // Only gravity variants expose these methods. Keep GTLCore optional.
+    record Gravity(Method getter, Method setter, int before) {
+        static Gravity inspect(MetaMachine machine) throws NoSuchMethodException {
+            Method getter;
+            try {
+                getter = machine.getClass().getMethod("getCurrentGravity");
+            } catch (NoSuchMethodException absent) {
+                return null;
+            }
+            Method setter = machine.getClass().getMethod("setCurrentGravity", int.class);
+            return new Gravity(getter, setter, (int) invoke(getter, machine));
+        }
+
+        int read(MetaMachine machine) {
+            return (int) invoke(getter, machine);
+        }
+
+        void set(Hatch hatch, int value) {
+            MetaMachine machine = hatch.machine();
+            if (read(machine) == value) return;
+            invoke(setter, machine, value);
+            machine.markDirty();
+            if (read(machine) != value) {
+                throw new BridgeError("gravity_rejected", "Gravity rejected at " + hatch.pos());
+            }
+        }
+    }
+
     record Hatch(BlockPos pos, MetaMachine machine, NotifiableItemStackHandler slot,
-                 Method getter, Method setter, float before, String original) {
+                 Method getter, Method setter, float before, String original, Gravity gravity) {
         String frame() {
             return frameId(slot);
         }
@@ -58,6 +86,7 @@ final class GtMaintenanceConfiguration {
             row.addProperty("multiplier", read());
             row.addProperty("minimum", range.min());
             row.addProperty("maximum", range.max());
+            if (gravity != null) row.addProperty("gravity", gravity.read(machine));
             return row;
         }
     }
@@ -87,16 +116,22 @@ final class GtMaintenanceConfiguration {
             Method getter = type.getMethod("getDurationMultiplier");
             Method setter = type.getMethod("setDurationMultiplier", float.class);
             return new Hatch(pos, machine, slots.get(0), getter, setter,
-                    (float) invoke(getter, machine), frameId(slots.get(0)));
+                    (float) invoke(getter, machine), frameId(slots.get(0)), Gravity.inspect(machine));
         } catch (NoSuchMethodException e) {
-            throw new BridgeError("maintenance_api_error", "GTLCore duration API unavailable");
+            throw new BridgeError("maintenance_api_error", "GTLCore maintenance API unavailable");
         }
     }
 
-    static JsonObject apply(List<Hatch> hatches, Float multiplier, String frame,
+    static JsonObject apply(List<Hatch> hatches, Float multiplier, Integer gravity, String frame,
                             MeOperations.Endpoint source, String token) {
+        if (gravity != null && (gravity < 0 || gravity > 100)) {
+            throw new BridgeError("invalid_gravity", "Gravity must be between 0 and 100");
+        }
         int needed = 0;
         for (Hatch h : hatches) {
+            if (gravity != null && h.gravity() == null) {
+                throw new BridgeError("not_gravity_hatch", "Expected a gravity hatch at " + h.pos());
+            }
             if (frame != null && h.original().isEmpty()) needed++;
             else if (frame != null && !frame.equals(h.original())) {
                 throw new BridgeError("occupied_hatch", "Different mainframe at " + h.pos());
@@ -106,7 +141,7 @@ final class GtMaintenanceConfiguration {
                 throw new BridgeError("invalid_multiplier", "Allowed at " + h.pos() + ": " + range.min() + " to " + range.max());
             }
         }
-        if (needed == 0) return configure(hatches, multiplier, null, 0);
+        if (needed == 0) return configure(hatches, multiplier, gravity, null, 0);
         var grid = source.grid();
         var actor = MeOperations.playerAction(source.level());
         var storage = grid.getStorageService().getInventory();
@@ -122,7 +157,7 @@ final class GtMaintenanceConfiguration {
         long taken = MeOperations.mutateMe(grid, storage, actor, key, needed, false, Actionable.MODULATE);
         try {
             if (taken != needed) throw new BridgeError("missing_mainframes", "Incomplete ME withdrawal");
-            return configure(hatches, multiplier, key, needed);
+            return configure(hatches, multiplier, gravity, key, needed);
         } catch (RuntimeException failure) {
             // Never refund a frame still in a hatch.
             long retained = hatches.stream().filter(h -> h.original().isEmpty() && !h.frame().isEmpty()).count();
@@ -134,7 +169,7 @@ final class GtMaintenanceConfiguration {
         }
     }
 
-    private static JsonObject configure(List<Hatch> hatches, Float multiplier, AEItemKey key, int needed) {
+    private static JsonObject configure(List<Hatch> hatches, Float multiplier, Integer gravity, AEItemKey key, int needed) {
         JsonArray rows = new JsonArray();
         int visited = 0;
         try {
@@ -148,11 +183,19 @@ final class GtMaintenanceConfiguration {
                     h.machine().markDirty();
                 }
                 if (multiplier != null && h.read() != multiplier) h.set(multiplier);
+                if (gravity != null) h.gravity().set(h, gravity);
                 rows.add(h.describe());
             }
         } catch (RuntimeException failure) {
             for (int i = visited - 1; i >= 0; i--) {
                 Hatch h = hatches.get(i);
+                if (gravity != null) {
+                    try {
+                        h.gravity().set(h, h.gravity().before());
+                    } catch (RuntimeException rollback) {
+                        failure.addSuppressed(rollback);
+                    }
+                }
                 try {
                     if (key != null && h.original().isEmpty() && !h.frame().isEmpty()) {
                         h.slot().setStackInSlot(0, ItemStack.EMPTY);

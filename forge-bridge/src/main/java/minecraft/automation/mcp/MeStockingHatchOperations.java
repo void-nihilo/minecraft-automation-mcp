@@ -472,7 +472,8 @@ final class MeStockingHatchOperations {
             }
             return new StockingHatchHandle(machine, "fluid_stocking", null, fluids, AutoPullKind.FLUID_BOOLEAN);
         }
-        if (isAssignableByName(machine.getClass(), STOCKING_PATTERN_BUFFER_CLASS)) {
+        if (isAssignableByName(machine.getClass(), STOCKING_PATTERN_BUFFER_CLASS)
+                || isAssignableByName(machine.getClass(), "org.gtlcore.gtlcore.integration.wildcard.MEStockingWildcardPatternBufferPartMachine")) {
             ExportOnlyAEItemList items = readField(machine, "stockItemHandler", ExportOnlyAEItemList.class);
             ExportOnlyAEFluidList fluids = readField(machine, "stockFluidHandler", ExportOnlyAEFluidList.class);
             if (items == null || fluids == null) {

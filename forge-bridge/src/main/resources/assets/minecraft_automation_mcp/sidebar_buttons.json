@@ -1,0 +1,8 @@
+{
+	"marker_board": {
+		"group": "ftblibrary:util",
+		"icon": "ftblibrary:icons/map; tint=#FFFFB347",
+		"x": 450,
+		"click": "minecraft_automation_mcp:open_marker_board"
+	}
+}

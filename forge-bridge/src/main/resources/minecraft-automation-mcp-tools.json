@@ -1,6 +1,363 @@
 {
   "tools": [
     {
+      "name": "break_blocks_to_me",
+      "description": "Break 1-128 loaded blocks after checking all expected IDs. Recover only new item drops to AE2. Use preview=true first. Check stored and remaining (on ground).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {"type":"string","minLength":1},
+          "meNode": {"type":"object","properties":{"dimension":{"type":"string","minLength":1},"position":{"type":"object","properties":{"x":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"y":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"z":{"type":"integer","minimum":-2147483648,"maximum":2147483647}},"required":["x","y","z"]},"side":{"type":"string","enum":["down","up","north","south","west","east"]}},"required":["dimension","position"]},
+          "preview": {"type":"boolean"},
+          "blocks": {"type":"array","minItems":1,"maxItems":128,"items":{"type":"object","properties":{"position":{"type":"object","properties":{"x":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"y":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"z":{"type":"integer","minimum":-2147483648,"maximum":2147483647}},"required":["x","y","z"]},"expectedBlock":{"type":"string","minLength":1}},"required":["position","expectedBlock"],"additionalProperties":false}}
+        },
+        "required": ["dimension", "meNode", "preview", "blocks"],
+        "additionalProperties": false
+      },
+      "annotations": {"destructiveHint":true,"openWorldHint":false},
+      "execution": {"taskSupport":"forbidden"}
+    },
+    {
+      "name": "get_gt_embeddings",
+      "description": "Read GTL embedded counts (decimal strings), capacities, accepted items and removable slots. Thread engine includes actual extra threads and concurrency.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "targets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "properties": {
+                "position": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "integer",
+                      "minimum": -2147483648,
+                      "maximum": 2147483647
+                    },
+                    "y": {
+                      "type": "integer",
+                      "minimum": -2147483648,
+                      "maximum": 2147483647
+                    },
+                    "z": {
+                      "type": "integer",
+                      "minimum": -2147483648,
+                      "maximum": 2147483647
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                }
+              },
+              "required": [
+                "position"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "dimension",
+          "targets"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "embed_gt_items",
+      "description": "Preview first. Supply amount (items to add) OR targetCount (decimal string, final units). Embedded compressed arrays count as 1024, excess refused. Permanent embedded and heat slots cannot be reduced. For removable slots use lower targetCount to return to ME. Supply expectedCount from get_gt_embeddings. Read after writes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "z": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ]
+          },
+          "meNode": {
+            "type": "object",
+            "properties": {
+              "dimension": {
+                "type": "string",
+                "minLength": 1
+              },
+              "position": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647
+                  },
+                  "z": {
+                    "type": "integer",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "z"
+                ]
+              },
+              "side": {
+                "type": "string",
+                "enum": [
+                  "down",
+                  "up",
+                  "north",
+                  "south",
+                  "west",
+                  "east"
+                ]
+              }
+            },
+            "required": [
+              "dimension",
+              "position"
+            ]
+          },
+          "item": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expectedBlock": {
+            "type": "string",
+            "minLength": 1
+          },
+          "slot": {
+            "type": "string",
+            "enum": [
+              "embedded",
+              "heat",
+              "thread",
+              "concurrency",
+              "storage"
+            ]
+          },
+          "expectedCount": {
+            "type": "string",
+            "pattern": "^[0-9]+$",
+            "minLength": 1,
+            "maxLength": 19
+          },
+          "targetCount": {
+            "type": "string",
+            "pattern": "^[0-9]+$",
+            "minLength": 1,
+            "maxLength": 19
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "preview": {
+            "type": "boolean"
+          },
+          "expectedSourceToken": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "dimension",
+          "position",
+          "meNode",
+          "item",
+          "expectedBlock",
+          "slot",
+          "expectedCount",
+          "preview"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "drop_me_items",
+      "description": "Preview or start one paced job dropping real AE2 items at a loaded air block. Use preview=true first. Poll get_me_drop_job before retrying. Stops after 600 ticks blocked by 256 nearby item entities.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {"type":"string","minLength":1},
+          "meNode": {"type":"object","properties":{"dimension":{"type":"string","minLength":1},"position":{"type":"object","properties":{"x":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"y":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"z":{"type":"integer","minimum":-2147483648,"maximum":2147483647}},"required":["x","y","z"]},"side":{"type":"string","enum":["down","up","north","south","west","east"]}},"required":["dimension","position"]},
+          "preview": {"type":"boolean"},
+          "position": {"type":"object","properties":{"x":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"y":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"z":{"type":"integer","minimum":-2147483648,"maximum":2147483647}},"required":["x","y","z"]},
+          "item": {"type":"string","minLength":1},
+          "amount": {"type":"integer","minimum":1,"maximum":1000000},
+          "stacksPerTick": {"type":"integer","minimum":1,"maximum":32},
+          "expectedSourceToken": {"type":"string","minLength":1}
+        },
+        "required": ["dimension","meNode","position","preview","item","amount"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_me_drop_job",
+      "description": "Inspect the latest ME drop job in this world session. To stop future withdrawals supply its jobId and cancel=true. Already dropped items stay in the world.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": {"type":"string","minLength":1},
+          "cancel": {"type":"boolean"}
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "collect_drops_to_me",
+      "description": "Collect dropped item entities in a loaded cube around position, radius in blocks. Optional items whitelist. Limit counts entities. Use preview=true first. Check stored and remaining (on ground).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {"type":"string","minLength":1},
+          "meNode": {"type":"object","properties":{"dimension":{"type":"string","minLength":1},"position":{"type":"object","properties":{"x":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"y":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"z":{"type":"integer","minimum":-2147483648,"maximum":2147483647}},"required":["x","y","z"]},"side":{"type":"string","enum":["down","up","north","south","west","east"]}},"required":["dimension","position"]},
+          "preview": {"type":"boolean"},
+          "position": {"type":"object","properties":{"x":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"y":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"z":{"type":"integer","minimum":-2147483648,"maximum":2147483647}},"required":["x","y","z"]},
+          "radius": {"type":"integer","minimum":0,"maximum":32},
+          "limit": {"type":"integer","minimum":1,"maximum":1024},
+          "items": {"type":"array","minItems":1,"maxItems":128,"items":{"type":"string","minLength":1}}
+        },
+        "required": ["dimension", "meNode", "preview", "position", "radius", "limit"],
+        "additionalProperties": false
+      },
+      "annotations": {"destructiveHint":true,"openWorldHint":false},
+      "execution": {"taskSupport":"forbidden"}
+    },
+    {
+      "name": "dismantle_gt_multiblock",
+      "description": "Dismantle formed idle GT structure into AE2 using GTL terminal hatch rules. Always retain controller. Empty contents first. Set keepHatches=false to include hatches. Use preview=true first. Check stored and remaining (on ground).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {"type":"string","minLength":1},
+          "meNode": {"type":"object","properties":{"dimension":{"type":"string","minLength":1},"position":{"type":"object","properties":{"x":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"y":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"z":{"type":"integer","minimum":-2147483648,"maximum":2147483647}},"required":["x","y","z"]},"side":{"type":"string","enum":["down","up","north","south","west","east"]}},"required":["dimension","position"]},
+          "preview": {"type":"boolean"},
+          "position": {"type":"object","properties":{"x":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"y":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"z":{"type":"integer","minimum":-2147483648,"maximum":2147483647}},"required":["x","y","z"]},
+          "expectedBlock": {"type":"string","minLength":1},
+          "keepHatches": {"type":"boolean"}
+        },
+        "required": ["dimension", "meNode", "preview", "position", "expectedBlock", "keepHatches"],
+        "additionalProperties": false
+      },
+      "annotations": {"destructiveHint":true,"openWorldHint":false},
+      "execution": {"taskSupport":"forbidden"}
+    },
+    {
+      "name": "exit_world",
+      "description": "Save and leave the current singleplayer world, returning to the title screen. Use the exact instanceId and worldFolder from get_game_status. Accepted means exit started. Poll get_game_status for worldLoaded=false.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instanceId": {"type":"string","format":"uuid"},
+          "worldFolder": {"type":"string","minLength":1}
+        },
+        "required": ["instanceId","worldFolder"],
+        "additionalProperties": false
+      },
+      "annotations": {"destructiveHint":true,"openWorldHint":false},
+      "execution": {"taskSupport":"forbidden"}
+    },
+    {
+      "name": "exit_game",
+      "description": "Quit the Minecraft client normally, saving the loaded singleplayer world first. Use the current instanceId and worldFolder from get_game_status. Omit worldFolder only on the title screen. Accepted means shutdown started. Wait for process exit before updating mods.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instanceId": {"type":"string","format":"uuid"},
+          "worldFolder": {"type":"string","minLength":1}
+        },
+        "required": ["instanceId"],
+        "additionalProperties": false
+      },
+      "annotations": {"destructiveHint":true,"openWorldHint":false},
+      "execution": {"taskSupport":"forbidden"}
+    },
+    {
+      "name": "creative_give",
+      "description": "Cheat. Only with explicit user approval and allowCreativeGive=true. Create plain items (units) or fluids (mB) directly in the specified AE2 network. Use current instanceId and worldFolder from get_game_status. Use a fresh UUID per grant and reuse it only for identical retries. Check accepted and complete.",
+      "inputSchema": {
+        "type":"object",
+        "properties":{
+          "instanceId":{"type":"string","format":"uuid"},
+          "worldFolder":{"type":"string","minLength":1},
+          "requestId":{"type":"string","format":"uuid"},
+          "dimension":{"type":"string"},
+          "position":{"type":"object","properties":{"x":{"type":"integer"},"y":{"type":"integer"},"z":{"type":"integer"}},"required":["x","y","z"],"additionalProperties":false},
+          "side":{"type":"string","enum":["down","up","north","south","west","east"]},
+          "kind":{"type":"string","enum":["item","fluid"]},
+          "id":{"type":"string","minLength":1},
+          "amount":{"type":"integer","minimum":1,"maximum":2147483647}
+        },
+        "required":["instanceId","worldFolder","requestId","dimension","position","kind","id","amount"],
+        "additionalProperties":false
+      },
+      "annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":false},
+      "execution":{"taskSupport":"forbidden"}
+    },
+    {
+      "name": "me_output_test",
+      "description": "Opt-in isolated GTL output benchmark. Requires allowMeOutputTest=true and current worldFolder. Build on clear loaded overworld air with position (first controller), variant and count. Start with mode, ticks and period (ticks between outputs). Passive and chained inject GT recipe outputs. Orders uses native AE crafting on super variants. Read status then cleanup.",
+      "inputSchema": {
+        "type":"object",
+        "properties":{
+          "action":{"type":"string","enum":["build","start","status","stop","cleanup"]},
+          "worldFolder":{"type":"string"},
+          "position":{"type":"object","properties":{"x":{"type":"integer"},"y":{"type":"integer"},"z":{"type":"integer"}},"required":["x","y","z"],"additionalProperties":false},
+          "variant":{"type":"string","enum":["normal","extended","async","super","super_normal","super_extended","super_async"]},
+          "count":{"type":"integer","minimum":1,"maximum":16},
+          "mode":{"type":"string","enum":["idle","passive","chained","orders"]},
+          "ticks":{"type":"integer","minimum":100,"maximum":6000},
+          "period":{"type":"integer","minimum":1,"maximum":200},
+          "instanceId":{"type":"string"}
+        },
+        "required":["action","worldFolder"],"additionalProperties":false
+      },
+      "annotations":{"destructiveHint":true,"openWorldHint":false},
+      "execution":{"taskSupport":"forbidden"}
+    },
+    {
       "name": "fission_test",
       "description": "In 测试 only, build two fixed GT fission test rigs or one automatic-maintenance rig (build_auto) on empty sites, run finite quad MOX batches with creative utilities, inspect metrics or stop. Requires allowTestFixtures.",
       "inputSchema": {
@@ -29,6 +386,36 @@
       "execution": {
         "taskSupport": "forbidden"
       }
+    },
+    {
+      "name": "get_wireless_energy",
+      "description": "Read the host team's GTL wireless balance and latest native device snapshot (~20 ticks). EU and EU/t are decimal strings. Generation and consumption sum positive and negative device net flows. sampleTicks=0 means no rows available. limit per ranking (default 10, 0 totals only) never affects totals. Devices can be terminals.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instanceId": {"type":"string","format":"uuid"},
+          "limit": {"type":"integer","minimum":0,"maximum":100}
+        },
+        "additionalProperties": false
+      },
+      "annotations": {"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false},
+      "execution": {"taskSupport":"forbidden"}
+    },
+    {
+      "name": "analyze_mspt",
+      "description": "Read native recent server and dimension tick times (ms). Start an optional block entity profile for 20-1200 ticks (default 100), then poll status for top coordinates by mean ms per server tick. Clear cancels and discards the profile.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instanceId": {"type":"string","format":"uuid"},
+          "action": {"type":"string","enum":["status","start","clear"]},
+          "ticks": {"type":"integer","minimum":20,"maximum":1200},
+          "limit": {"type":"integer","minimum":1,"maximum":100}
+        },
+        "additionalProperties": false
+      },
+      "annotations": {"destructiveHint":false,"openWorldHint":false},
+      "execution": {"taskSupport":"forbidden"}
     },
     {
       "name": "get_game_status",
@@ -210,7 +597,7 @@
     },
     {
       "name": "place_block_from_me",
-      "description": "Withdraw one BlockItem from ME and place it at a loaded air position (supports blocks with NBT and does not require GTCEu or a solid floor). Optional facing sets a supported block direction. Optional expectedSourceToken selects a specific NBT variant when multiple exist in ME.",
+      "description": "Automatically bind supported unowned wireless energy and optical cloud machines to the host. Withdraw one BlockItem from ME and place it at a loaded air position (supports blocks with NBT and does not require GTCEu or a solid floor). Optional facing sets a supported block direction. Optional expectedSourceToken selects a specific NBT variant when multiple exist in ME.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1102,7 +1489,7 @@
     },
     {
       "name": "transfer_me_item",
-      "description": "Move items between a Forge item handler and powered ME. Use container (chest is a legacy alias), the matching side, and a fresh source token.",
+      "description": "Move items between a Forge item handler and powered ME. Use container (chest is a legacy alias), the matching side, and a fresh source token. GTL virtual supply consumes one physical item in slot 0. Check virtualSupplied and balanceVerified.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1751,7 +2138,7 @@
     },
     {
       "name": "transfer_me_fluid",
-      "description": "Move fluid between a Forge fluid handler and powered ME. Use the source variant token from get_tank on the same side, or get_me_fluid. AE2 may apply a deposit to a waiting order. moved reports the actual amount accepted in mB.",
+      "description": "Move fluid between a Forge fluid handler and powered ME. Use the source variant token from get_tank on the same side, or get_me_fluid. AE2 may apply a deposit to a waiting order. moved reports the actual amount accepted in mB. GTL virtual supply requires an empty intake and exactly 1000 mB of untagged fluid. Check virtualSupplied and balanceVerified.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3114,6 +3501,327 @@
       }
     },
     {
+      "name": "me_pattern_buffer_settings",
+      "description": "Inspect or configure GTCEu, GTL and Add ME pattern buffers. Supply only position per target to read available controls. Writes require expectedBlock per target. Empty name resets; sharedCircuit -1 clears. patternCircuit and skipExisting configure the editor, circuitAction apply or clear edits ALL processing patterns. refund invokes native pending-input return on an online buffer. Use get_me_catalysts/edit_me_catalysts for shared and per-pattern items/fluids. proxy binds or releases a separate mirror. Read results after writes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instanceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "targets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "properties": {
+                "position": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "integer",
+                      "minimum": -2147483648,
+                      "maximum": 2147483647
+                    },
+                    "y": {
+                      "type": "integer",
+                      "minimum": -2147483648,
+                      "maximum": 2147483647
+                    },
+                    "z": {
+                      "type": "integer",
+                      "minimum": -2147483648,
+                      "maximum": 2147483647
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ],
+                  "additionalProperties": false
+                },
+                "expectedBlock": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                "priority": {
+                  "type": "integer",
+                  "minimum": -2147483648,
+                  "maximum": 2147483647
+                },
+                "hidden": {
+                  "type": "boolean"
+                },
+                "disableByproducts": {
+                  "type": "boolean"
+                },
+                "sharedCircuit": {
+                  "type": "integer",
+                  "minimum": -1,
+                  "maximum": 32
+                },
+                "patternSlot": {"type":"integer","minimum":0,"maximum":2147483647,"description":"Zero-based slot to inspect or configure cacheCount."},
+                "cacheCount": {"type":"integer","minimum":1,"maximum":127,"description":"Native per-pattern cache setting. Requires patternSlot."},
+                "patternCircuit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 32
+                },
+                "skipExisting": {
+                  "type": "boolean"
+                },
+                "circuitAction": {
+                  "type": "string",
+                  "enum": [
+                    "apply",
+                    "clear"
+                  ]
+                },
+                "refund": {
+                  "type": "boolean"
+                },
+                "forgeMode": {
+                  "type": "boolean"
+                },
+                "forgeMultiplier": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 30
+                },
+                "outputLimit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4096
+                },
+                "syncOffset": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "proxy": {
+                  "type": "object",
+                  "properties": {
+                    "position": {
+                      "type": "object",
+                      "properties": {
+                        "x": {
+                          "type": "integer",
+                          "minimum": -2147483648,
+                          "maximum": 2147483647
+                        },
+                        "y": {
+                          "type": "integer",
+                          "minimum": -2147483648,
+                          "maximum": 2147483647
+                        },
+                        "z": {
+                          "type": "integer",
+                          "minimum": -2147483648,
+                          "maximum": 2147483647
+                        }
+                      },
+                      "required": [
+                        "x",
+                        "y",
+                        "z"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "expectedBlock": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "bind": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "position",
+                    "expectedBlock",
+                    "bind"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "position"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "dimension",
+          "targets"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "me_recipe_buffer",
+      "description": "Inspect GTL automatic recipe buffers. List recipes by ID substring or supply recipe for details. Provide expectedBlock for writes. Set blacklist/whitelist membership, add/remove a rule, select an input alternative by slot ID and zero-based index or primaryOutput index (-1 resets choice).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instanceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "z": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ],
+            "additionalProperties": false
+          },
+          "expectedBlock": {
+            "type": "string",
+            "minLength": 1
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "recipe": {
+            "type": "string",
+            "minLength": 1
+          },
+          "blacklisted": {
+            "type": "boolean"
+          },
+          "whitelisted": {
+            "type": "boolean"
+          },
+          "primaryOutput": {
+            "type": "integer",
+            "minimum": -1,
+            "maximum": 2147483647
+          },
+          "input": {
+            "type": "object",
+            "properties": {
+              "slot": {
+                "type": "string",
+                "minLength": 1
+              },
+              "index": {
+                "type": "integer",
+                "minimum": -1,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "slot",
+              "index"
+            ],
+            "additionalProperties": false
+          },
+          "rule": {
+            "type": "object",
+            "properties": {
+              "list": {
+                "type": "string",
+                "enum": [
+                  "blacklist",
+                  "whitelist"
+                ]
+              },
+              "target": {
+                "type": "string",
+                "enum": [
+                  "RECIPE_ID",
+                  "INPUT",
+                  "OUTPUT"
+                ]
+              },
+              "expression": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "add",
+                  "remove"
+                ]
+              }
+            },
+            "required": [
+              "list",
+              "target",
+              "expression",
+              "action"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "dimension",
+          "position"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
       "name": "get_me_catalysts",
       "description": "Read GTL ME pattern buffer or super pattern buffer item and fluid catalyst slots. Default all returns occupied slots. Select scope shared or specify patternSlot to include empty slots and get edit tokens. Indices are zero-based.",
       "inputSchema": {
@@ -3950,6 +4658,145 @@
       }
     },
     {
+      "name": "preview_me_craft",
+      "description": "Read-only AE2 calculation. Never submits a job. Specify item or fluid (amount in whole B). Poll get_me_craft_preview with previewId. Last 3 previews retained.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "z": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ]
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "down",
+              "up",
+              "north",
+              "south",
+              "west",
+              "east"
+            ]
+          },
+          "item": {
+            "type": "string",
+            "minLength": 1
+          },
+          "fluid": {
+            "type": "string",
+            "minLength": 1
+          },
+          "amount": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "variant": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "instanceId": {
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        },
+        "required": [
+          "dimension",
+          "position",
+          "amount"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_me_craft_preview",
+      "description": "Poll a read-only AE2 preview. Summary shows stored, missing, craft and rounds. Ring gives GTL graph rows with inputs and outputs per recipe. Fluids in B. Ring offset is a native row index.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instanceId": {
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          },
+          "previewId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "missing",
+              "ring"
+            ]
+          },
+          "query": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "required": [
+          "previewId"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
       "name": "order_me_craft",
       "description": "Submit an AE2 auto-crafting order for an item or fluid on the ME network. orderId is optional (auto-generated if omitted). Optional variant selects among multiple NBT variants, and optional cpuName targets a named crafting CPU.",
       "inputSchema": {
@@ -4035,6 +4882,105 @@
       },
       "annotations": {
         "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_me_crafting_details",
+      "description": "Read one active AE2 job on a standard CPU or GTL transfinite array. Defaults to the only busy CPU. Prefer ae2JobId over a changing cpuIndex. Each entry reports stored (reserved), crafting (awaiting return), pending (planned), and GTL dispatch reasons when available. Fluid counts use B. A dispatch reason can describe normal waiting.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "z": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ]
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "down",
+              "up",
+              "north",
+              "south",
+              "west",
+              "east"
+            ]
+          },
+          "instanceId": {
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          },
+          "ae2JobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "cpuIndex": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "filter": {
+            "type": "string",
+            "enum": [
+              "all",
+              "stored",
+              "crafting",
+              "pending",
+              "withReasons"
+            ]
+          },
+          "query": {
+            "type": "string",
+            "description": "Substring of ID, name or NBT."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "required": [
+          "dimension",
+          "position"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
         "idempotentHint": true,
         "openWorldHint": false
       },
@@ -4258,6 +5204,220 @@
       }
     },
     {
+      "name": "wireless_me_network",
+      "description": "List accessible GTL wireless ME networks with no arguments. Supply dimension and targets to inspect, connect or disconnect ME devices (up to 64). For writes specify network by exact name or UUID and expectedBlock for every target. Disconnect checks the current binding. Disconnect first to switch networks. Inspect bound, wireless and connected separately. Use side only for multipart devices.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instanceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "inspect",
+              "connect",
+              "disconnect"
+            ]
+          },
+          "network": {
+            "type": "string",
+            "minLength": 1
+          },
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "targets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "properties": {
+                "position": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "integer",
+                      "minimum": -2147483648,
+                      "maximum": 2147483647
+                    },
+                    "y": {
+                      "type": "integer",
+                      "minimum": -2147483648,
+                      "maximum": 2147483647
+                    },
+                    "z": {
+                      "type": "integer",
+                      "minimum": -2147483648,
+                      "maximum": 2147483647
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ],
+                  "additionalProperties": false
+                },
+                "expectedBlock": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "up",
+                    "down",
+                    "north",
+                    "south",
+                    "east",
+                    "west"
+                  ]
+                }
+              },
+              "required": [
+                "position"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "gt_machine_settings",
+      "description": "Inspect hostBinding.assigned and matchesHost. Use bindHost=true with expectedBlock alone to bind an unowned wireless energy or optical cloud machine. Read GT recipe modes and frequency settings at a loaded block. For writes supply expectedBlock and either recipeType (exact ID), modeIndex (zero-based), or frequency (signed decimal, returned as text). networkSource copies network binding and frequency from an existing terminal or bound endpoint, optionally overriding frequency. Inspect connected separately from bound. Busy recipe changes are refused.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bindHost": { "type": "boolean" },
+          "instanceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              },
+              "z": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ],
+            "additionalProperties": false
+          },
+          "expectedBlock": {
+            "type": "string",
+            "minLength": 1
+          },
+          "recipeType": {
+            "type": "string",
+            "minLength": 1
+          },
+          "modeIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "frequency": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "string",
+                "pattern": "^-?[0-9]+$"
+              }
+            ]
+          },
+          "networkSource": {
+            "type": "object",
+            "properties": {
+              "dimension": {
+                "type": "string",
+                "minLength": 1
+              },
+              "position": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647
+                  },
+                  "z": {
+                    "type": "integer",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "z"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "dimension",
+              "position"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "dimension",
+          "position"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
       "name": "configure_gt_machine",
       "description": "Set a GT single-block machine's working mode and optionally its ghost circuit. Use -1 to clear the circuit.",
       "inputSchema": {
@@ -4448,7 +5608,7 @@
     },
     {
       "name": "configure_gt_maintenance",
-      "description": "Read GTL configurable maintenance hatches at 1-64 positions in one dimension. Omit multiplier and mainframe for read-only. Optionally set duration multiplier and/or install one matching mainframe per empty slot from meNode. Existing matching frames are reused, different frames rejected. Returns verified settings and limits.",
+      "description": "Read GTL configurable maintenance hatches at 1-64 positions in one dimension. Omit multiplier, gravity and mainframe for read-only. Gravity hatches return gravity (0 = zero, 100 = strong). Setting gravity requires every target to support it. Optionally set duration multiplier and/or install one matching mainframe per empty slot from meNode. Existing matching frames are reused, different frames rejected. Returns verified settings and limits.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4490,6 +5650,12 @@
             "type": "number",
             "minimum": 0.05,
             "maximum": 25
+          },
+          "gravity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Gravity setting on configurable gravity hatches. 0 for zero gravity, 100 for strong gravity."
           },
           "mainframe": {
             "type": "string",
@@ -4790,7 +5956,7 @@
     },
     {
       "name": "build_gt_multiblock_from_me",
-      "description": "Build a registered GT multiblock from ME at a loaded empty site using the same previewIndex and parts as get_gt_multiblock_layout. GT validates the resulting pattern.",
+      "description": "Automatically bind supported unowned wireless energy and optical cloud machines to the host. Build a registered GT multiblock from ME at a loaded empty site using the same previewIndex and parts as get_gt_multiblock_layout. GT validates the resulting pattern.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -6037,6 +7203,196 @@
       },
       "annotations": {
         "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_user_markers",
+      "description": "Read chunks and machine/block points marked by the player in the in-game AI Marker Board (including group labels, notes, chunk coordinates, block bounds, and marked block positions).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "description": "Optional dimension ID filter (e.g. minecraft:overworld).",
+            "type": "string",
+            "minLength": 1
+          },
+          "group": {
+            "description": "Optional marker group ID filter.",
+            "type": "string",
+            "enum": ["target", "build", "modify", "avoid", "extra1", "extra2"]
+          },
+          "instanceId": {
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "clear_user_markers",
+      "description": "Clear marked chunks and machine/block points from the in-game AI Marker Board, optionally filtered by dimension and/or group.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "description": "Optional dimension ID filter (e.g. minecraft:overworld).",
+            "type": "string",
+            "minLength": 1
+          },
+          "group": {
+            "description": "Optional marker group ID filter.",
+            "type": "string",
+            "enum": ["target", "build", "modify", "avoid", "extra1", "extra2"]
+          },
+          "instanceId": {
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "find_blocks",
+      "description": "Scan loaded chunks (either from a marker group in the AI Marker Board or explicit chunk bounds) and return all blocks matching an exact block ID or case-insensitive substring query, along with their positions, names, and facings.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "markerGroup": {
+            "description": "Optional marker group ID or display name/note from get_user_markers (e.g. 'target' or '生产'). When provided, scans all marked chunks in that group.",
+            "type": "string",
+            "minLength": 1
+          },
+          "dimension": {
+            "description": "Optional dimension ID (e.g. minecraft:overworld). Defaults to marker group's dimension or current player dimension.",
+            "type": "string",
+            "minLength": 1
+          },
+          "minChunkX": { "type": "integer", "minimum": -1875000, "maximum": 1875000 },
+          "maxChunkX": { "type": "integer", "minimum": -1875000, "maximum": 1875000 },
+          "minChunkZ": { "type": "integer", "minimum": -1875000, "maximum": 1875000 },
+          "maxChunkZ": { "type": "integer", "minimum": -1875000, "maximum": 1875000 },
+          "minY": { "type": "integer", "minimum": -2048, "maximum": 2048 },
+          "maxY": { "type": "integer", "minimum": -2048, "maximum": 2048 },
+          "block": {
+            "description": "Exact registered block ID to match.",
+            "type": "string",
+            "minLength": 1
+          },
+          "query": {
+            "description": "Case-insensitive substring matched against registered block ID or localized block name.",
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "description": "Maximum number of matched positions to return (default 500, max 2000).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2000
+          },
+          "instanceId": {
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "replace_blocks_from_me",
+      "description": "Automatically bind supported unowned wireless energy and optical cloud machines to the host. Batch replace loaded blocks with BlockItems withdrawn from AE2 ME storage, automatically recycling all broken block drops back into the ME network, with optional facing per block.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "meNode": {
+            "type": "object",
+            "properties": {
+              "dimension": { "type": "string", "minLength": 1 },
+              "position": {
+                "type": "object",
+                "properties": {
+                  "x": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 },
+                  "y": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 },
+                  "z": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 }
+                },
+                "required": ["x", "y", "z"]
+              },
+              "side": { "type": "string", "enum": ["down", "up", "north", "south", "west", "east"] }
+            },
+            "required": ["dimension", "position"]
+          },
+          "replacements": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 128,
+            "items": {
+              "type": "object",
+              "properties": {
+                "position": {
+                  "type": "object",
+                  "properties": {
+                    "x": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 },
+                    "y": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 },
+                    "z": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 }
+                  },
+                  "required": ["x", "y", "z"]
+                },
+                "expectedBlock": { "type": "string", "minLength": 1 },
+                "item": { "type": "string", "minLength": 1 },
+                "expectedSourceToken": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                "facing": { "type": "string", "enum": ["down", "up", "north", "south", "west", "east"] }
+              },
+              "required": ["position", "expectedBlock", "item"]
+            }
+          },
+          "instanceId": {
+            "description": "Optional instance ID from get_game_status. Must match this endpoint when provided.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        },
+        "required": ["dimension", "meNode", "replacements"],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
         "openWorldHint": false
       },
       "execution": {

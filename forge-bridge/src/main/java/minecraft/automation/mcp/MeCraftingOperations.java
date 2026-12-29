@@ -41,6 +41,7 @@ import net.minecraftforge.registries.ForgeRegistries;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -226,6 +227,23 @@ final class MeCraftingOperations {
         return result;
     }
 
+    final CraftPreview previews = new CraftPreview();
+
+    static AEKey resolveOutput(IGrid grid, ResourceLocation item, ResourceLocation fluid, String variant) {
+        if ((item == null) == (fluid == null)) {
+            throw new IllegalArgumentException("Specify either 'item' or 'fluid'");
+        }
+        Class<? extends AEKey> type = fluid != null ? AEFluidKey.class : AEItemKey.class;
+        ResourceLocation target = fluid != null ? fluid : item;
+        var keys = grid.getCraftingService().getCraftables(key -> type.isInstance(key) && key.getId().equals(target)
+                && (variant == null || variant.equals(MeOperations.meToken(key))));
+        if (keys.size() != 1) {
+            throw new BridgeError(keys.isEmpty() ? "not_craftable" : "ambiguous_output",
+                    keys.isEmpty() ? "AE2 has no active pattern for " + target : "Select a craftable variant");
+        }
+        return keys.iterator().next();
+    }
+
     JsonObject order(MeOperations.Endpoint endpoint, UUID id, ResourceLocation item, ResourceLocation fluid,
                      String variant, long amount, String cpuName) {
         ServerLevel level = endpoint.level();
@@ -247,15 +265,7 @@ final class MeCraftingOperations {
 
         IGrid grid = endpoint.grid();
         var service = grid.getCraftingService();
-        Class<? extends AEKey> expectedType = fluid != null ? AEFluidKey.class : AEItemKey.class;
-        ResourceLocation targetId = fluid != null ? fluid : item;
-        var keys = service.getCraftables(key -> expectedType.isInstance(key) && key.getId().equals(targetId)
-                && (variant == null || variant.equals(MeOperations.meToken(key))));
-        if (keys.size() != 1) {
-            throw new BridgeError(keys.isEmpty() ? "not_craftable" : "ambiguous_output",
-                    keys.isEmpty() ? "AE2 has no active pattern for " + targetId : "Select a craftable variant");
-        }
-        AEKey output = keys.iterator().next();
+        AEKey output = resolveOutput(grid, item, fluid, variant);
         var actor = MeOperations.playerAction(level);
         var calculation = service.beginCraftingCalculation(level, () -> actor, output, amount,
                 CalculationStrategy.REPORT_MISSING_ITEMS);
@@ -406,6 +416,7 @@ final class MeCraftingOperations {
     }
 
     void clear() {
+        previews.clear();
         calculations.values().forEach(future -> future.cancel(true));
         calculations.clear();
         orders.clear();
@@ -476,14 +487,35 @@ final class MeCraftingOperations {
         return cpus;
     }
 
-    private static UUID cpuJobId(ICraftingCPU cpu) {
-        if (cpu instanceof CraftingCPUCluster cluster && !cluster.isDestroyed()) {
-            ICraftingLink link = cluster.craftingLogic.getLastLink();
-            if (link != null && !link.isDone() && !link.isCanceled()) {
-                return link.getCraftingID();
-            }
+    JsonObject details(MeOperations.Endpoint endpoint, UUID job, Integer index, String filter,
+                       String query, int offset, int limit) {
+        var cpus = sortedCpus(endpoint.grid());
+        if (index != null && (index < 0 || index >= cpus.size())) {
+            throw new BridgeError("invalid_cpu_index", "Use cpuIndex from list_me_crafting_cpus");
         }
-        return null;
+        int selected = -1;
+        for (int i = 0; i < cpus.size(); i++) {
+            ICraftingCPU cpu = cpus.get(i);
+            if (index != null && index != i) continue;
+            if (job != null && !job.equals(cpuJobId(cpu))) continue;
+            if (index == null && !cpu.isBusy()) continue;
+            if (selected >= 0) {
+                throw new BridgeError("ambiguous_cpu", "Select ae2JobId or cpuIndex from list_me_crafting_cpus");
+            }
+            selected = i;
+        }
+        if (selected < 0) {
+            throw new BridgeError("crafting_job_not_found", "No matching active job. Refresh list_me_crafting_cpus");
+        }
+        var cpu = cpus.get(selected);
+        var result = describeCpu(cpu, selected);
+        CraftingDetails.append(result, cpu, filter, query, offset, limit);
+        return result;
+    }
+
+    private static UUID cpuJobId(ICraftingCPU cpu) {
+        ICraftingLink link = CraftingDetails.lastLink(cpu);
+        return link != null && !link.isDone() && !link.isCanceled() ? link.getCraftingID() : null;
     }
 
     static ItemStack plainItem(ResourceLocation id) {
@@ -559,6 +591,13 @@ final class MeCraftingOperations {
                 }
             }
             before = MeOperations.count(grid.getStorageService().getInventory(), output);
+            // Standalone submissions can succeed with no requester link. The server
+            // thread runs submitJob synchronously, including creation of GTL's virtual CPU.
+            Set<UUID> existingJobs = new HashSet<>();
+            for (ICraftingCPU candidate : service.getCpus()) {
+                UUID job = cpuJobId(candidate);
+                if (job != null) existingJobs.add(job);
+            }
             var submitted = service.submitJob(plan, null, targetCpu, true, actor);
             if (!submitted.successful()) {
                 if (submitted.errorDetail() instanceof UnsuitableCpus unsuitable) {
@@ -575,31 +614,40 @@ final class MeCraftingOperations {
                 return;
             }
             link = submitted.link();
-            if (link instanceof CraftingLink standalone && standalone.isStandalone()) {
-                standalone.setNexus(new CraftingLinkNexus(standalone.getCraftingID()));
-            }
-            if (targetCpu != null) {
-                cpu = targetCpu;
-            } else if (link != null) {
-                UUID jobId = link.getCraftingID();
-                for (ICraftingCPU candidate : service.getCpus()) {
-                    if (jobId.equals(cpuJobId(candidate))) {
-                        cpu = candidate;
+            for (ICraftingCPU candidate : service.getCpus()) {
+                ICraftingLink current = CraftingDetails.lastLink(candidate);
+                if (current == null || current.isCanceled() || current.isDone()) continue;
+                if (submitted.link() != null) {
+                    if (!current.getCraftingID().equals(submitted.link().getCraftingID())) continue;
+                } else {
+                    if (existingJobs.contains(current.getCraftingID())) continue;
+                    var job = candidate.getJobStatus();
+                    if (job == null || !output.equals(job.crafting().what())) continue;
+                    if (cpu != null) {
+                        // Never attach cancellation to an ambiguous job.
+                        cpu = null;
+                        link = null;
                         break;
                     }
                 }
+                cpu = candidate;
+                link = current;
+                if (submitted.link() != null) break;
+            }
+            if (link == null) {
+                state = "untracked";
+                return;
+            }
+            // AE2's standalone markDone only publishes completion through its nexus.
+            if (link instanceof CraftingLink standalone && standalone.isStandalone()) {
+                standalone.setNexus(new CraftingLinkNexus(standalone.getCraftingID()));
             }
             state = "running";
         }
 
         boolean isLinkActive() {
-            if (link == null || cpu == null) {
-                return false;
-            }
-            if (cpu instanceof CraftingCPUCluster cluster) {
-                return cluster.craftingLogic.getLastLink() == link && !cluster.isDestroyed();
-            }
-            return cpu.isBusy() && !link.isDone() && !link.isCanceled();
+            return link != null && cpu != null && !link.isDone() && !link.isCanceled()
+                    && link.getCraftingID().equals(cpuJobId(cpu));
         }
 
         void fail(String code) {

@@ -130,6 +130,9 @@ final class TankOperations {
 
     static IFluidHandler fillingTarget(ServerLevel level, BlockPos position, Direction side) {
         if (ModList.get().isLoaded("gtceu")) {
+            if (ItemHandlerOperations.isVirtualSupplier(level, position)) {
+                throw new BridgeError("unsupported_target", "Use transfer_me_fluid for irreversible virtual supply");
+            }
             GtBoilerProtection.beforeFluidInsertion(level, position);
         }
         return tankAt(level, position, side);

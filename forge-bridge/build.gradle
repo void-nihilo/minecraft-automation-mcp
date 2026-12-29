@@ -24,6 +24,10 @@ repositories {
         url = 'https://maven.ftb.dev/releases'
         content { includeGroup 'dev.ftb.mods' }
     }
+    maven {
+        url = 'https://maven.architectury.dev/'
+        content { includeGroup 'dev.architectury' }
+    }
 }
 
 dependencies {
@@ -33,6 +37,8 @@ dependencies {
     compileOnly fg.deobf('dev.ftb.mods:ftb-quests-forge:2001.4.22') { transitive = false }
     compileOnly fg.deobf('dev.ftb.mods:ftb-teams-forge:2001.3.2') { transitive = false }
     compileOnly fg.deobf('dev.ftb.mods:ftb-library-forge:2001.2.13') { transitive = false }
+    compileOnly fg.deobf('dev.ftb.mods:ftb-chunks-forge:2001.3.8') { transitive = false }
+    compileOnly fg.deobf('dev.architectury:architectury-forge:9.2.14') { transitive = false }
     minecraft 'net.minecraftforge:forge:1.20.1-47.4.16'
 }
 
