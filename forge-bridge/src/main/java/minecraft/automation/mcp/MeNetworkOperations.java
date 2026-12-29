@@ -54,6 +54,7 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Supplier;
 import java.util.Map;
 import java.util.Set;
 
@@ -520,39 +521,10 @@ final class MeNetworkOperations {
                 throw new IllegalArgumentException("Specify either 'item' or 'fluid' for each processing stack");
             }
             long amount = parsePositiveLong(entry, "amount");
-            boolean hasNbt = entry.has("nbt");
-            boolean hasToken = entry.has("meToken");
-            if (hasNbt && hasToken) {
-                throw new IllegalArgumentException("Specify either 'nbt' or 'meToken', not both");
-            }
-            AEKey key;
-            if (hasItem) {
-                ResourceLocation id = MinecraftAutomationBridge.resourceId(entry, "item");
-                if (hasToken) {
-                    if (inventory == null) {
-                        throw new BridgeError("me_offline", "ME network must be online to resolve meToken");
-                    }
-                    key = MeOperations.resolveMeStack(inventory, AEItemKey.class, id,
-                            MinecraftAutomationBridge.stringField(entry, "meToken"));
-                } else {
-                    Item item = resolveItem(id);
-                    CompoundTag tag = hasNbt ? parseNbt(MinecraftAutomationBridge.stringField(entry, "nbt")) : null;
-                    key = AEItemKey.of(item, tag);
-                }
-            } else {
-                ResourceLocation id = MinecraftAutomationBridge.resourceId(entry, "fluid");
-                if (hasToken) {
-                    if (inventory == null) {
-                        throw new BridgeError("me_offline", "ME network must be online to resolve meToken");
-                    }
-                    key = MeOperations.resolveMeStack(inventory, AEFluidKey.class, id,
-                            MinecraftAutomationBridge.stringField(entry, "meToken"));
-                } else {
-                    Fluid fluid = resolveFluid(id);
-                    CompoundTag tag = hasNbt ? parseNbt(MinecraftAutomationBridge.stringField(entry, "nbt")) : null;
-                    key = AEFluidKey.of(fluid, tag);
-                }
-            }
+            validateKeySpec(entry);
+            AEKey key = hasItem
+                    ? resolvePatternItem(entry, MinecraftAutomationBridge.resourceId(entry, "item"), inventory)
+                    : resolvePatternFluid(entry, MinecraftAutomationBridge.resourceId(entry, "fluid"), inventory);
             stacks[i] = new GenericStack(key, amount);
         }
         return stacks;
@@ -581,25 +553,9 @@ final class MeNetworkOperations {
                     throw new IllegalArgumentException("Each recipe slot must be an item object or null");
                 }
                 JsonObject input = entry.getAsJsonObject();
-                ResourceLocation id = MinecraftAutomationBridge.resourceId(input, "item");
-                boolean hasNbt = input.has("nbt");
-                boolean hasToken = input.has("meToken");
-                if (hasNbt && hasToken) {
-                    throw new IllegalArgumentException("Specify either 'nbt' or 'meToken', not both");
-                }
-                if (hasToken) {
-                    if (inventory == null) {
-                        throw new BridgeError("me_offline", "ME network must be online to resolve meToken");
-                    }
-                    inputs[i] = MeOperations.resolveMeStack(inventory, AEItemKey.class, id,
-                            MinecraftAutomationBridge.stringField(input, "meToken")).toStack();
-                } else if (hasNbt) {
-                    Item item = resolveItem(id);
-                    CompoundTag tag = parseNbt(MinecraftAutomationBridge.stringField(input, "nbt"));
-                    inputs[i] = AEItemKey.of(item, tag).toStack();
-                } else {
-                    inputs[i] = MeCraftingOperations.plainItem(id);
-                }
+                inputs[i] = input.has("meToken") || input.has("nbt")
+                        ? resolveItemKeySpec(input, inventory).toStack()
+                        : MeCraftingOperations.plainItem(MinecraftAutomationBridge.resourceId(input, "item"));
             }
         }
         return MeWorkbenchOperations.encodePattern(level, recipe, inputs, allowSubstitutions, allowFluidSubstitutions);
@@ -668,21 +624,47 @@ final class MeNetworkOperations {
 
     private static AEItemKey resolveItemKeySpec(JsonObject entry, KeyCounter inventory) {
         ResourceLocation id = MinecraftAutomationBridge.resourceId(entry, "item");
-        boolean hasNbt = entry.has("nbt");
-        boolean hasToken = entry.has("meToken");
-        if (hasNbt && hasToken) {
+        validateKeySpec(entry);
+        return resolvePatternItem(entry, id, inventory);
+    }
+
+    private static void validateKeySpec(JsonObject entry) {
+        if (entry.has("nbt") && entry.has("meToken")) {
             throw new IllegalArgumentException("Specify either 'nbt' or 'meToken', not both");
         }
-        if (hasToken) {
-            if (inventory == null) {
-                throw new BridgeError("me_offline", "ME network must be online to resolve meToken");
-            }
-            return MeOperations.resolveMeStack(inventory, AEItemKey.class, id,
-                    MinecraftAutomationBridge.stringField(entry, "meToken"));
+    }
+
+    private static CompoundTag optionalNbt(JsonObject entry) {
+        return entry.has("nbt") ? parseNbt(MinecraftAutomationBridge.stringField(entry, "nbt")) : null;
+    }
+
+    private static <K extends AEKey> K resolveToken(JsonObject entry, KeyCounter inventory,
+                                                     Class<K> type, ResourceLocation id) {
+        if (inventory == null) {
+            throw new BridgeError("me_offline", "ME network must be online to resolve meToken");
         }
-        Item item = resolveItem(id);
-        CompoundTag tag = hasNbt ? parseNbt(MinecraftAutomationBridge.stringField(entry, "nbt")) : null;
-        return AEItemKey.of(item, tag);
+        return MeOperations.resolveMeStack(inventory, type, id, MinecraftAutomationBridge.stringField(entry, "meToken"));
+    }
+
+    private static AEItemKey resolvePatternItem(JsonObject entry, ResourceLocation id, KeyCounter inventory) {
+        return entry.has("meToken") ? resolveToken(entry, inventory, AEItemKey.class, id)
+                : AEItemKey.of(resolveItem(id), optionalNbt(entry));
+    }
+
+    private static AEFluidKey resolvePatternFluid(JsonObject entry, ResourceLocation id, KeyCounter inventory) {
+        return entry.has("meToken") ? resolveToken(entry, inventory, AEFluidKey.class, id)
+                : AEFluidKey.of(resolveFluid(id), optionalNbt(entry));
+    }
+
+    static AEKey resolveConfiguredKey(JsonObject entry, boolean hasItem, Supplier<KeyCounter> inventory) {
+        validateKeySpec(entry);
+        ResourceLocation id = MinecraftAutomationBridge.resourceId(entry, hasItem ? "item" : "fluid");
+        if (entry.has("meToken")) {
+            return hasItem ? resolveToken(entry, inventory.get(), AEItemKey.class, id)
+                    : resolveToken(entry, inventory.get(), AEFluidKey.class, id);
+        }
+        CompoundTag tag = optionalNbt(entry);
+        return hasItem ? AEItemKey.of(resolveItem(id), tag) : AEFluidKey.of(resolveFluid(id), tag);
     }
 
     static JsonObject describePattern(IPatternDetails details) {
@@ -751,21 +733,7 @@ final class MeNetworkOperations {
 
     static JsonObject describeStack(GenericStack stack) {
         JsonObject result = MeCraftingOperations.stack(stack);
-        AEKey what = stack.what();
-        result.addProperty("id", what.getId().toString());
-        if (what instanceof AEFluidKey fluidKey) {
-            result.addProperty("kind", "fluid");
-            if (fluidKey.hasTag() && fluidKey.getTag() != null) {
-                result.addProperty("nbt", fluidKey.getTag().toString());
-            }
-        } else if (what instanceof AEItemKey itemKey) {
-            result.addProperty("kind", "item");
-            if (itemKey.hasTag() && itemKey.getTag() != null) {
-                result.addProperty("nbt", itemKey.getTag().toString());
-            }
-        } else {
-            result.addProperty("kind", what.getType().getId().toString());
-        }
+        MeOperations.addKeyDetails(result, stack.what());
         return result;
     }
 

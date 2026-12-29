@@ -17,6 +17,7 @@ import com.google.gson.JsonObject;
 import minecraft.automation.mcp.MinecraftAutomationBridge.BridgeError;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -57,18 +58,8 @@ final class MeOperations {
                 long count = entry.getLongValue();
                 JsonObject variant = new JsonObject();
                 variant.addProperty("count", count);
-                variant.addProperty("meToken", meToken(key, count));
-                if (key instanceof AEItemKey itemKey) {
-                    ItemStack stack = itemKey.toStack();
-                    if (stack.getMaxDamage() > 0) {
-                        variant.addProperty("damage", stack.getDamageValue());
-                        variant.addProperty("maxDamage", stack.getMaxDamage());
-                    }
-                    JsonObject pattern = MeCraftingOperations.patternSummary(endpoint.level(), stack);
-                    if (pattern != null) {
-                        variant.add("pattern", pattern);
-                    }
-                }
+                variant.addProperty("meToken", meToken(key));
+                addItemDetails(variant, endpoint.level(), key);
                 result.getAsJsonArray("variants").add(variant);
                 result.addProperty("total", result.get("total").getAsLong() + count);
             }
@@ -96,7 +87,7 @@ final class MeOperations {
                 continue;
             }
             totalEntries++;
-            if (needle != null && !matchesStorageQuery(key, needle)) {
+            if (needle != null && !matchesQuery(key, needle)) {
                 continue;
             }
             matched.add(new Entry(key, count));
@@ -118,37 +109,10 @@ final class MeOperations {
         JsonArray entries = new JsonArray();
         for (int i = safeOffset; i < end; i++) {
             Entry e = matched.get(i);
-            JsonObject row = new JsonObject();
-            AEKey key = e.key;
-            String id = key.getId().toString();
-            row.addProperty("id", id);
-            row.addProperty("keyType", key.getType().getId().toString());
-            if (key instanceof AEItemKey itemKey) {
-                row.addProperty("kind", "item");
-                row.addProperty("item", id);
-                ItemStack stack = itemKey.toStack();
-                if (itemKey.hasTag() && itemKey.getTag() != null) {
-                    row.addProperty("nbt", itemKey.getTag().toString());
-                }
-                if (stack.getMaxDamage() > 0) {
-                    row.addProperty("damage", stack.getDamageValue());
-                    row.addProperty("maxDamage", stack.getMaxDamage());
-                }
-                JsonObject pattern = MeCraftingOperations.patternSummary(endpoint.level(), stack);
-                if (pattern != null) {
-                    row.add("pattern", pattern);
-                }
-            } else if (key instanceof AEFluidKey fluidKey) {
-                row.addProperty("kind", "fluid");
-                row.addProperty("fluid", id);
-                if (fluidKey.hasTag() && fluidKey.getTag() != null) {
-                    row.addProperty("nbt", fluidKey.getTag().toString());
-                }
-            } else {
-                row.addProperty("kind", key.getType().getId().toString());
-            }
+            JsonObject row = describeKey(e.key);
+            row.addProperty("keyType", e.key.getType().getId().toString());
+            addItemDetails(row, endpoint.level(), e.key);
             row.addProperty("count", e.count);
-            row.addProperty("meToken", meToken(key));
             entries.add(row);
         }
 
@@ -162,7 +126,7 @@ final class MeOperations {
         return result;
     }
 
-    private static boolean matchesStorageQuery(AEKey key, String lowerNeedle) {
+    static boolean matchesQuery(AEKey key, String lowerNeedle) {
         if (key.getId().toString().toLowerCase(Locale.ROOT).contains(lowerNeedle)) {
             return true;
         }
@@ -170,15 +134,43 @@ final class MeOperations {
         if (display != null && display.getString().toLowerCase(Locale.ROOT).contains(lowerNeedle)) {
             return true;
         }
-        if (key instanceof AEItemKey itemKey && itemKey.hasTag() && itemKey.getTag() != null
-                && itemKey.getTag().toString().toLowerCase(Locale.ROOT).contains(lowerNeedle)) {
-            return true;
+        CompoundTag tag = keyTag(key);
+        return tag != null && tag.toString().toLowerCase(Locale.ROOT).contains(lowerNeedle);
+    }
+
+    private static CompoundTag keyTag(AEKey key) {
+        if (key instanceof AEItemKey item && item.hasTag()) return item.getTag();
+        if (key instanceof AEFluidKey fluid && fluid.hasTag()) return fluid.getTag();
+        return null;
+    }
+
+    static void addKeyDetails(JsonObject row, AEKey key) {
+        row.addProperty("id", key.getId().toString());
+        String kind = key instanceof AEItemKey ? "item"
+                : key instanceof AEFluidKey ? "fluid" : key.getType().getId().toString();
+        row.addProperty("kind", kind);
+        CompoundTag tag = keyTag(key);
+        if (tag != null) row.addProperty("nbt", tag.toString());
+    }
+
+    static JsonObject describeKey(AEKey key) {
+        JsonObject row = new JsonObject();
+        addKeyDetails(row, key);
+        if (key instanceof AEItemKey) row.addProperty("item", key.getId().toString());
+        if (key instanceof AEFluidKey) row.addProperty("fluid", key.getId().toString());
+        row.addProperty("meToken", meToken(key));
+        return row;
+    }
+
+    private static void addItemDetails(JsonObject row, ServerLevel level, AEKey key) {
+        if (!(key instanceof AEItemKey item)) return;
+        ItemStack stack = item.toStack();
+        if (stack.getMaxDamage() > 0) {
+            row.addProperty("damage", stack.getDamageValue());
+            row.addProperty("maxDamage", stack.getMaxDamage());
         }
-        if (key instanceof AEFluidKey fluidKey && fluidKey.hasTag() && fluidKey.getTag() != null
-                && fluidKey.getTag().toString().toLowerCase(Locale.ROOT).contains(lowerNeedle)) {
-            return true;
-        }
-        return false;
+        JsonObject pattern = MeCraftingOperations.patternSummary(level, stack);
+        if (pattern != null) row.add("pattern", pattern);
     }
 
     static JsonObject transfer(IItemHandler handler, Endpoint endpoint, boolean toMe, ResourceLocation itemId,
@@ -350,10 +342,6 @@ final class MeOperations {
 
     static String meToken(AEKey key) {
         return Hashing.sha256().hashString(key.toTag().toString(), StandardCharsets.UTF_8).toString();
-    }
-
-    static String meToken(AEKey key, long count) {
-        return meToken(key);
     }
 
     static void returnToMe(MEStorage storage, IActionSource actor, AEKey key, long amount) {

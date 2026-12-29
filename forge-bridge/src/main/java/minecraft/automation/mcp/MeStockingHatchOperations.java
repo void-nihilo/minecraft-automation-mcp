@@ -27,18 +27,11 @@ import com.gregtechceu.gtceu.integration.ae2.slot.ExportOnlyAEFluidList;
 import com.gregtechceu.gtceu.integration.ae2.slot.ExportOnlyAEItemList;
 import com.gregtechceu.gtceu.integration.ae2.slot.IConfigurableSlot;
 import com.gregtechceu.gtceu.integration.ae2.slot.IConfigurableSlotList;
-import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import minecraft.automation.mcp.MinecraftAutomationBridge.BridgeError;
 import net.minecraft.core.BlockPos;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.TagParser;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
-import net.minecraft.world.level.material.Fluid;
-import net.minecraft.world.level.material.Fluids;
 import net.minecraftforge.registries.ForgeRegistries;
 
 import java.lang.reflect.Field;
@@ -349,42 +342,12 @@ final class MeStockingHatchOperations {
         if (hasFluid && !handle.supportsFluids()) {
             throw new BridgeError("unsupported_entry_kind", "This stocking hatch only accepts items");
         }
-        boolean hasNbt = entry.has("nbt");
-        boolean hasToken = entry.has("meToken");
-        if (hasNbt && hasToken) {
-            throw new IllegalArgumentException("Specify either 'nbt' or 'meToken', not both");
-        }
-        ResourceLocation id = MinecraftAutomationBridge.resourceId(entry, hasItem ? "item" : "fluid");
-        if (hasToken) {
+        return MeNetworkOperations.resolveConfiguredKey(entry, hasItem, () -> {
             if (inventory == null) {
                 throw new BridgeError("me_offline", "Hatch ME network must be online to resolve meToken");
             }
-            String token = MinecraftAutomationBridge.stringField(entry, "meToken");
-            return hasItem
-                    ? MeOperations.resolveMeStack(inventory, AEItemKey.class, id, token)
-                    : MeOperations.resolveMeStack(inventory, AEFluidKey.class, id, token);
-        }
-        CompoundTag tag = hasNbt ? parseNbt(MinecraftAutomationBridge.stringField(entry, "nbt")) : null;
-        if (hasItem) {
-            Item item = ForgeRegistries.ITEMS.getValue(id);
-            if (item == null || item == Items.AIR) {
-                throw new BridgeError("unknown_item", "Unknown item: " + id);
-            }
-            return AEItemKey.of(item, tag);
-        }
-        Fluid fluid = ForgeRegistries.FLUIDS.getValue(id);
-        if (fluid == null || fluid == Fluids.EMPTY) {
-            throw new BridgeError("unknown_fluid", "Unknown fluid: " + id);
-        }
-        return AEFluidKey.of(fluid, tag);
-    }
-
-    private static CompoundTag parseNbt(String snbt) {
-        try {
-            return TagParser.parseTag(snbt);
-        } catch (CommandSyntaxException exception) {
-            throw new BridgeError("invalid_nbt", "Invalid NBT string: " + exception.getMessage());
-        }
+            return inventory;
+        });
     }
 
     private static void validateCircuit(StockingHatchHandle handle, int circuit) {
@@ -474,25 +437,7 @@ final class MeStockingHatchOperations {
     }
 
     private static JsonObject describeConfiguredKey(AEKey key, long stock) {
-        JsonObject entry = new JsonObject();
-        String id = key.getId().toString();
-        entry.addProperty("id", id);
-        if (key instanceof AEItemKey itemKey) {
-            entry.addProperty("kind", "item");
-            entry.addProperty("item", id);
-            if (itemKey.hasTag() && itemKey.getTag() != null) {
-                entry.addProperty("nbt", itemKey.getTag().toString());
-            }
-        } else if (key instanceof AEFluidKey fluidKey) {
-            entry.addProperty("kind", "fluid");
-            entry.addProperty("fluid", id);
-            if (fluidKey.hasTag() && fluidKey.getTag() != null) {
-                entry.addProperty("nbt", fluidKey.getTag().toString());
-            }
-        } else {
-            entry.addProperty("kind", key.getType().getId().toString());
-        }
-        entry.addProperty("meToken", MeOperations.meToken(key));
+        JsonObject entry = MeOperations.describeKey(key);
         entry.addProperty("stock", stock);
         return entry;
     }

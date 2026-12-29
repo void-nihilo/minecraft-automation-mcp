@@ -24,7 +24,6 @@ import appeng.crafting.CraftingLink;
 import appeng.crafting.CraftingLinkNexus;
 import appeng.helpers.patternprovider.PatternContainer;
 import appeng.me.cluster.implementations.CraftingCPUCluster;
-import com.google.common.hash.Hashing;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.gregtechceu.gtceu.api.machine.MetaMachine;
@@ -39,11 +38,9 @@ import net.minecraft.world.item.Items;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.registries.ForgeRegistries;
 
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -190,14 +187,14 @@ final class MeCraftingOperations {
             }
             return true;
         })) {
-            if (needle != null && !matchesCraftableQuery(key, needle)) {
+            if (needle != null && !MeOperations.matchesQuery(key, needle)) {
                 continue;
             }
             matched.add(key);
         }
         matched.sort(Comparator.comparing((AEKey k) -> k.getType().getId().toString())
                 .thenComparing(k -> k.getId().toString())
-                .thenComparing(MeCraftingOperations::variantId));
+                .thenComparing(MeOperations::meToken));
 
         int safeOffset = Math.max(0, offset);
         int safeLimit = limit <= 0 ? DEFAULT_LIMIT : Math.min(limit, MAX_LIMIT);
@@ -253,7 +250,7 @@ final class MeCraftingOperations {
         Class<? extends AEKey> expectedType = fluid != null ? AEFluidKey.class : AEItemKey.class;
         ResourceLocation targetId = fluid != null ? fluid : item;
         var keys = service.getCraftables(key -> expectedType.isInstance(key) && key.getId().equals(targetId)
-                && (variant == null || variant.equals(variantId(key))));
+                && (variant == null || variant.equals(MeOperations.meToken(key))));
         if (keys.size() != 1) {
             throw new BridgeError(keys.isEmpty() ? "not_craftable" : "ambiguous_output",
                     keys.isEmpty() ? "AE2 has no active pattern for " + targetId : "Select a craftable variant");
@@ -489,25 +486,6 @@ final class MeCraftingOperations {
         return null;
     }
 
-    private static boolean matchesCraftableQuery(AEKey key, String lowerNeedle) {
-        if (key.getId().toString().toLowerCase(Locale.ROOT).contains(lowerNeedle)) {
-            return true;
-        }
-        Component display = key.getDisplayName();
-        if (display != null && display.getString().toLowerCase(Locale.ROOT).contains(lowerNeedle)) {
-            return true;
-        }
-        if (key instanceof AEItemKey itemKey && itemKey.hasTag() && itemKey.getTag() != null
-                && itemKey.getTag().toString().toLowerCase(Locale.ROOT).contains(lowerNeedle)) {
-            return true;
-        }
-        if (key instanceof AEFluidKey fluidKey && fluidKey.hasTag() && fluidKey.getTag() != null
-                && fluidKey.getTag().toString().toLowerCase(Locale.ROOT).contains(lowerNeedle)) {
-            return true;
-        }
-        return false;
-    }
-
     static ItemStack plainItem(ResourceLocation id) {
         var item = ForgeRegistries.ITEMS.getValue(id);
         if (item == null || item == Items.AIR) {
@@ -520,13 +498,9 @@ final class MeCraftingOperations {
         JsonObject result = new JsonObject();
         result.addProperty("keyType", stack.what().getType().getId().toString());
         result.addProperty("item", stack.what().getId().toString());
-        result.addProperty("variant", variantId(stack.what()));
+        result.addProperty("variant", MeOperations.meToken(stack.what()));
         result.addProperty("amount", stack.amount());
         return result;
-    }
-
-    static String variantId(AEKey key) {
-        return Hashing.sha256().hashString(key.toTag().toString(), StandardCharsets.UTF_8).toString();
     }
 
     private record OrderRequest(MeOperations.Endpoint endpoint, ResourceLocation item, ResourceLocation fluid,

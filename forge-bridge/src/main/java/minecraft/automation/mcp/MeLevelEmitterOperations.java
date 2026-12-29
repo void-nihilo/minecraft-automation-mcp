@@ -8,8 +8,6 @@ import appeng.api.networking.IGrid;
 import appeng.api.parts.IPart;
 import appeng.api.parts.IPartHost;
 import appeng.api.parts.PartHelper;
-import appeng.api.stacks.AEFluidKey;
-import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
@@ -21,19 +19,12 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
-import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import minecraft.automation.mcp.MinecraftAutomationBridge.BridgeError;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.TagParser;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
-import net.minecraft.world.level.material.Fluid;
-import net.minecraft.world.level.material.Fluids;
 import net.minecraftforge.registries.ForgeRegistries;
 
 import java.lang.reflect.Field;
@@ -210,7 +201,7 @@ final class MeLevelEmitterOperations {
             }
         }
         result.add("upgrades", upgrades);
-        result.add("target", target == null ? JsonNull.INSTANCE : describeKey(target));
+        result.add("target", target == null ? JsonNull.INSTANCE : MeOperations.describeKey(target));
         return result;
     }
 
@@ -246,59 +237,13 @@ final class MeLevelEmitterOperations {
         if (hasItem == hasFluid) {
             throw new IllegalArgumentException("Specify either 'item' or 'fluid' in target, not both");
         }
-        boolean hasNbt = entry.has("nbt");
-        boolean hasToken = entry.has("meToken");
-        if (hasNbt && hasToken) {
-            throw new IllegalArgumentException("Specify either 'nbt' or 'meToken', not both");
-        }
-        ResourceLocation id = MinecraftAutomationBridge.resourceId(entry, hasItem ? "item" : "fluid");
-        if (hasToken) {
+        return MeNetworkOperations.resolveConfiguredKey(entry, hasItem, () -> {
             IGrid grid = emitter.getMainNode().getGrid();
             if (grid == null || !emitter.isActive()) {
                 throw new BridgeError("me_offline", "Level emitter ME network must be online to resolve meToken");
             }
-            KeyCounter inventory = grid.getStorageService().getInventory().getAvailableStacks();
-            String token = MinecraftAutomationBridge.stringField(entry, "meToken");
-            return hasItem
-                    ? MeOperations.resolveMeStack(inventory, AEItemKey.class, id, token)
-                    : MeOperations.resolveMeStack(inventory, AEFluidKey.class, id, token);
-        }
-        CompoundTag tag = hasNbt ? parseNbt(MinecraftAutomationBridge.stringField(entry, "nbt")) : null;
-        if (hasItem) {
-            Item item = ForgeRegistries.ITEMS.getValue(id);
-            if (item == null || item == Items.AIR) {
-                throw new BridgeError("unknown_item", "Unknown item: " + id);
-            }
-            return AEItemKey.of(item, tag);
-        }
-        Fluid fluid = ForgeRegistries.FLUIDS.getValue(id);
-        if (fluid == null || fluid == Fluids.EMPTY) {
-            throw new BridgeError("unknown_fluid", "Unknown fluid: " + id);
-        }
-        return AEFluidKey.of(fluid, tag);
-    }
-
-    private static JsonObject describeKey(AEKey key) {
-        JsonObject entry = new JsonObject();
-        String id = key.getId().toString();
-        entry.addProperty("id", id);
-        if (key instanceof AEItemKey itemKey) {
-            entry.addProperty("kind", "item");
-            entry.addProperty("item", id);
-            if (itemKey.hasTag() && itemKey.getTag() != null) {
-                entry.addProperty("nbt", itemKey.getTag().toString());
-            }
-        } else if (key instanceof AEFluidKey fluidKey) {
-            entry.addProperty("kind", "fluid");
-            entry.addProperty("fluid", id);
-            if (fluidKey.hasTag() && fluidKey.getTag() != null) {
-                entry.addProperty("nbt", fluidKey.getTag().toString());
-            }
-        } else {
-            entry.addProperty("kind", key.getType().getId().toString());
-        }
-        entry.addProperty("meToken", MeOperations.meToken(key));
-        return entry;
+            return grid.getStorageService().getInventory().getAvailableStacks();
+        });
     }
 
     private static RedstoneMode parseRedstoneMode(String value) {
@@ -335,11 +280,4 @@ final class MeLevelEmitterOperations {
         }
     }
 
-    private static CompoundTag parseNbt(String snbt) {
-        try {
-            return TagParser.parseTag(snbt);
-        } catch (CommandSyntaxException exception) {
-            throw new BridgeError("invalid_nbt", "Invalid NBT string: " + exception.getMessage());
-        }
-    }
 }
